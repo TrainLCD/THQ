@@ -11,6 +11,8 @@ mod rows;
 #[path = "../../src/segment.rs"]
 mod segment;
 mod state;
+#[path = "../../src/stop_comparison.rs"]
+mod stop_comparison;
 mod storage;
 
 use graphql::{AppSchema, RequestAuth};

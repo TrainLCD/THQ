@@ -6,6 +6,7 @@ mod graphql;
 mod segment;
 mod server;
 mod state;
+mod stop_comparison;
 mod storage;
 
 use clap::Parser;

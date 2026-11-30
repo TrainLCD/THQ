@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { once } from "node:events";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,13 +38,28 @@ test(
       await rm(state, { recursive: true, force: true });
     });
     const db = await mf.getD1Database("DB");
-    const migration = await readFile("migrations/0001_telemetry.sql", "utf8");
-    await db.batch(
-      migration
-        .split(";")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => db.prepare(s)),
+    for (const name of (await readdir("migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .sort()) {
+      const migration = await readFile(path.join("migrations", name), "utf8");
+      await db.batch(
+        migration
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => db.prepare(s)),
+      );
+    }
+    await promisify(execFile)(
+      "python3",
+      ["../scripts/check-stop-comparison.py"],
+      {
+        env: {
+          ...process.env,
+          ...options.bindings,
+          THQ_GRAPHQL_URL: new URL("/graphql", await mf.ready).href,
+        },
+      },
     );
     const gql = async (query, token, native = false) => {
       const init = {

@@ -27,7 +27,8 @@ npx wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc
 npx wrangler deploy --config wrangler.local.jsonc --secrets-file /path/to/staging-secrets.json
 ```
 
-4. Use synthetic ride data first. Check `/healthz`, connect to `/ws` with the observer subprotocol, send a subscribe frame and submit a log and location via GraphQL. Verify both live delivery and observer history. Verify the events token cannot submit a location or query history. A successful health check alone does not exercise D1.
+4. Apply all pending D1 migrations on upgrades as well. Migration `0002_stop_comparisons.sql` enables `sendStopComparison` and `stopComparisonSummary` for canary rides.
+5. Use synthetic ride data first. Check `/healthz`, connect to `/ws` with the observer subprotocol, send a subscribe frame and submit a log and location via GraphQL. Verify both live delivery and observer history. Verify the events token cannot submit a location or query history. A successful health check alone does not exercise D1.
 
 ## Cutover and rollback
 

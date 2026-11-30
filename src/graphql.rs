@@ -22,6 +22,7 @@ use crate::{
     },
     segment::SegmentEstimator,
     state::TelemetryHub,
+    stop_comparison::{StopComparisonInput, StopComparisonSummary},
     storage::{
         EventFilter, InteractionEventRow, LineAccuracyBucketRow, LocationEventRow, LogEventRow,
         Storage,
@@ -340,6 +341,21 @@ pub struct QueryRoot;
 
 #[Object]
 impl QueryRoot {
+    /// Omit sessionIds for all rides, or supply only held-out evaluation rides.
+    async fn stop_comparison_summary(
+        &self,
+        ctx: &Context<'_>,
+        session_ids: Option<Vec<String>>,
+    ) -> Result<StopComparisonSummary> {
+        if !ctx.data::<RequestAuth>()?.can_read_events {
+            return Err("unauthorized: a valid observer bearer token is required".into());
+        }
+        Ok(ctx
+            .data::<Storage>()?
+            .stop_comparison_summary(session_ids)
+            .await?)
+    }
+
     /// Builds an accuracy report for a line over a bounded time range, grouped into time buckets.
     ///
     /// The line identifier must be numeric. The requested range and estimated bucket count are
@@ -921,6 +937,19 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    /// Acknowledges a finalized canary segment after its database write commits.
+    async fn send_stop_comparison(
+        &self,
+        ctx: &Context<'_>,
+        input: StopComparisonInput,
+    ) -> Result<bool> {
+        if !ctx.data::<RequestAuth>()?.can_send_location {
+            return Err("unauthorized: a valid telemetry bearer token is required".into());
+        }
+        input.store(ctx.data::<Storage>()?).await?;
+        Ok(true)
+    }
+
     /// Submits a log event for authorized broadcast and persistence.
     ///
     /// The event is broadcast to telemetry subscribers and stored when persistence succeeds.

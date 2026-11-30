@@ -67,6 +67,7 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           curl --retry 20 --retry-connrefused --retry-delay 1 --fail "$THQ_REFERENCE_URL/healthz"
+          THQ_GRAPHQL_URL="$THQ_REFERENCE_URL/graphql" python3 scripts/check-stop-comparison.py
           cd worker
           npm ci
           npm test

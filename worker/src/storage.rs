@@ -17,7 +17,7 @@ impl Storage {
         true
     }
 
-    async fn rows<T: DeserializeOwned>(&self, sql: &str, params: Value) -> anyhow::Result<Vec<T>> {
+    pub(crate) async fn rows<T: DeserializeOwned>(&self, sql: &str, params: Value) -> anyhow::Result<Vec<T>> {
         let params = params.to_string();
         let response = SendWrapper::new(self.0.query(sql, &params))
             .await
