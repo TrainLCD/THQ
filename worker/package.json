@@ -1,0 +1,15 @@
+{
+  "name": "thq-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js",
+    "pretest": "wrangler deploy --dry-run --outdir dist"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261127.1-beta",
+    "wrangler": "4.169.1"
+  }
+}

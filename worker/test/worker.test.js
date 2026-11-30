@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+
+test(
+  "ingest, subscribe, restart and query the same ride",
+  { timeout: 60000 },
+  async (t) => {
+    const state = await mkdtemp(path.join(tmpdir(), "thq-worker-"));
+    const options = {
+      modulesRoot: "dist",
+      modules: [
+        { type: "ESModule", path: "dist/index.js" },
+        ...(await readdir("dist"))
+          .filter((name) => name.endsWith(".wasm"))
+          .map((name) => ({ type: "CompiledWasm", path: "dist/" + name })),
+      ],
+      compatibilityDate: "2026-11-01",
+      durableObjects: { HUB: { className: "TelemetryHub", useSQLite: true } },
+      d1Databases: ["DB"],
+      isolatedResourcePersistencePath: state,
+      resourcePersistencePath: state,
+      bindings: {
+        THQ_OBSERVER_AUTH_TOKEN: "observer",
+        THQ_EVENTS_AUTH_TOKEN: "events",
+        THQ_TELEMETRY_AUTH_TOKEN: "telemetry",
+      },
+    };
+    let mf = new Miniflare(convertV4MiniflareOptions(options));
+    t.after(async () => {
+      await mf.dispose();
+      await rm(state, { recursive: true, force: true });
+    });
+    const db = await mf.getD1Database("DB");
+    const migration = await readFile("migrations/0001_telemetry.sql", "utf8");
+    await db.batch(
+      migration
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => db.prepare(s)),
+    );
+    const gql = async (query, token, native = false) => {
+      const init = {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({ query }),
+      };
+      const res = native
+        ? await fetch(process.env.THQ_REFERENCE_URL + "/graphql", init)
+        : await mf.dispatchFetch("http://local/graphql", init);
+      const body = await res.text();
+      assert.equal(res.status, 200, body);
+      return JSON.parse(body);
+    };
+    const ride = crypto.randomUUID();
+    const time = Date.UTC(2026, 0, 1);
+    const from = new Date(time).toISOString(),
+      to = new Date(time + 200000).toISOString();
+    const location = (
+      ts,
+      station,
+      accuracy,
+    ) => `mutation {sendLocation(input: { sessionId:"${ride}",device:"${ride}",state:arrived,
+    stationId:${station}, lineId:1002,coords:{latitude:35,longitude:139,speed:90,accuracy:${accuracy}},timestamp:${ts}}){sessionId}}`;
+    const interaction = `mutation {sendInteractionEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,
+    channel:canary,eventName:"check",properties:{ok:true},timestamp:${time + 2000}}){sessionId}}`;
+    const log = `mutation {sendLogEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,channel:canary,
+    type:app,level:info,message:"alive",timestamp:${time + 1000}}){sessionId}}`;
+    const socketResponse = (token) =>
+      mf.dispatchFetch("http://local/ws", {
+        headers: {
+          Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "thq, thq-auth-" + token,
+        },
+      });
+    assert.equal((await socketResponse("events")).status, 401);
+    assert.ok((await gql(location(time, 100201, 10), "events")).errors);
+    assert.ok((await gql(log, "observer")).errors);
+    assert.ok((await gql("{locations {id}}", "telemetry")).errors);
+
+    async function ingest(query, token) {
+      assert.equal((await gql(query, token)).errors, undefined);
+      if (process.env.THQ_REFERENCE_URL)
+        assert.equal((await gql(query, token, true)).errors, undefined);
+    }
+    await ingest(location(time, 100201, 10), "telemetry");
+    const { webSocket: socket } = await socketResponse("observer");
+    socket.accept();
+    const next = () =>
+      once(socket, "message").then(([m]) => JSON.parse(m.data));
+    const snapshot = next();
+    socket.send(JSON.stringify({ type: "subscribe" }));
+    assert.equal((await snapshot).type, "location_update");
+    const live = next();
+    await ingest(log, "events");
+    assert.equal((await live).log.message, "alive");
+    await ingest(interaction, "events");
+    await ingest(location(time + 70000, 100202, 30), "telemetry");
+    socket.close();
+    await mf.dispose();
+    mf = new Miniflare(convertV4MiniflareOptions(options));
+
+    await ingest(location(time + 71000, 100203, 50), "telemetry");
+    const filter = `{from:"${from}",to:"${to}",sessionId:"${ride}"}`;
+    const query = `{
+    locations(sessionId:"${ride}") {segmentId timestamp coords { accuracy }}
+    interactionEvents(sessionId:"${ride}") {properties}
+    logEvents(sessionId:"${ride}") {message}
+    accuracyByLine(lineId:"1002",from:"${from}",to:"${to}",bucketSize:hour) {buckets {bucketStart bucketEnd p90Accuracy avgAccuracy sampleCount}}
+    locationFreezes(filter:${filter}) {gapMs aliveEventCount appVersion}
+    locationFreezeSessions(filter:${filter}) {lineIds freezeCount locationCount maxGapMs}
+    locationFreezeSummary(filter:${filter}) {freezeCount sessionCount locationCount}
+  }`;
+    const result = await gql(query, "observer");
+    assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    const data = result.data;
+    assert.equal(data.locations[0].segmentId, "1002:100202:100203");
+    assert.deepEqual(data.interactionEvents, [{ properties: { ok: true } }]);
+    assert.deepEqual(data.logEvents, [{ message: "alive" }]);
+    assert.equal(data.accuracyByLine.buckets[0].p90Accuracy, 46);
+    assert.deepEqual(data.locationFreezes, [
+      { gapMs: 70000, aliveEventCount: 2, appVersion: "canary-test" },
+    ]);
+    assert.deepEqual(data.locationFreezeSessions, [
+      { lineIds: [1002], freezeCount: 1, locationCount: 3, maxGapMs: 70000 },
+    ]);
+    if (process.env.THQ_REFERENCE_URL)
+      assert.deepEqual(data, (await gql(query, "observer", true)).data);
+  },
+);

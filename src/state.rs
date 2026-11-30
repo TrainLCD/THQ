@@ -37,6 +37,18 @@ impl TelemetryHub {
         buf.iter().cloned().collect()
     }
 
+    pub async fn deliver(
+        &self,
+        message: String,
+        persist: impl std::future::Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<()> {
+        self.broadcast(message).await;
+        if let Err(err) = persist.await {
+            tracing::error!(?err, "failed to persist telemetry");
+        }
+        Ok(())
+    }
+
     pub async fn broadcast(&self, msg: String) {
         {
             let mut buf = self.buffer.write().await;

@@ -3,6 +3,8 @@ WORKDIR /app
 
 # Fetch dependencies (caches target deps)
 COPY Cargo.toml Cargo.lock ./
+COPY worker/Cargo.toml worker/Cargo.toml
+COPY worker/src/lib.rs worker/src/lib.rs
 RUN mkdir -p src && echo "fn main() {}" > src/main.rs && cargo fetch && rm -rf src
 
 # Build actual binary
