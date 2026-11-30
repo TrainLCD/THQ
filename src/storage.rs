@@ -366,6 +366,11 @@ impl Storage {
         .execute(pool)
         .await?;
 
+        sqlx::query(include_str!("stop_comparison_table.sql"))
+            .execute(pool)
+            .await
+            .context("failed to prepare stop comparison table")?;
+
         Ok(())
     }
 
