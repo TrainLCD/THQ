@@ -1,0 +1,40 @@
+# THQ on Cloudflare Workers
+
+The Worker exposes the existing GraphQL schema at `POST /graphql`, the WebSocket observer at `/ws` and `/`, and `GET /healthz`. A single named Durable Object coordinates subscriptions, the latest 1,000 messages and per-device segment inference. Its SQLite storage preserves the replay buffer and track state across hibernation. Rust/Wasm runs the shared GraphQL resolvers and reads the bundled station topology. D1 stores event history and runs the accuracy and freeze queries.
+
+## Local development
+
+Install Node.js 24, Python 3, and the repository's Rust toolchain. Run the following from the repository root.
+
+```sh
+python3 --version
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.106 --locked
+cd worker
+npm ci
+npx wrangler d1 migrations apply DB --local
+```
+
+Set `THQ_EVENTS_AUTH_TOKEN`, `THQ_TELEMETRY_AUTH_TOKEN` and `THQ_OBSERVER_AUTH_TOKEN` in `worker/.dev.vars`. Run `npm run dev` inside `worker/`. Use `npm test` for a workerd integration test with an isolated D1 database. CI runs the same fixture against a native THQ server and PostgreSQL 18 and compares the results.
+
+## Staging deployment
+
+1. In `worker/`, authenticate Wrangler to the intended account. Create the staging database with `npx wrangler d1 create thq-staging` or select the existing staging database.
+2. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set `database_id` on the `DB` binding to the returned UUID. The checked-in config targets the staging Worker.
+3. Prepare a private JSON file containing only the three THQ token names and their staging values. Run the following, substituting its absolute path.
+
+```sh
+npx wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc
+npx wrangler deploy --config wrangler.local.jsonc --secrets-file /path/to/staging-secrets.json
+```
+
+4. Apply all pending D1 migrations on upgrades as well. Migration `0002_stop_comparisons.sql` enables `sendStopComparison` and `stopComparisonSummary` for canary rides.
+5. Use synthetic ride data first. Check `/healthz`, connect to `/ws` with the observer subprotocol, send a subscribe frame and submit a log and location via GraphQL. Verify both live delivery and observer history. Verify the events token cannot submit a location or query history. A successful health check alone does not exercise D1.
+
+## Cutover and rollback
+
+For production, select a separate Worker name, D1 database and production secrets. Confirm the data handling and retention policy before sending real rides. D1 contains location and device history. Durable Object storage also contains replay messages and per-device track state. The earlier domestic self-hosted storage description in TrainLCD/THQ#37 needs review against the actual Cloudflare configuration for both stores.
+
+Decide whether existing PostgreSQL history must be carried over before changing the endpoint. A new D1 database starts empty. If history is required, import with the original IDs, timestamps and metadata and compare counts and reports before switching traffic. Keep the old service and database available through verification.
+
+To roll back the initial cutover, restore the previous endpoint or route and resume the native service with its existing PostgreSQL database. Preserve the D1 database and record the cutover interval for reconciliation of events accepted by the Worker. For a later Worker-only code regression, select the prior compatible Worker version in Cloudflare and verify ingestion, subscription and history again. Database schema changes require their own rollback or forward fix.

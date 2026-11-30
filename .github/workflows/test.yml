@@ -45,15 +45,29 @@ jobs:
           THQ_TEST_DATABASE_URL: postgres://thq:thq@localhost:5432/thq_test
         run: cargo test
 
-      - name: Verify persisted stop comparisons through GraphQL
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Build and test the Worker against the PostgreSQL implementation
         env:
           DATABASE_URL: postgres://thq:thq@localhost:5432/thq_test
-          THQ_TELEMETRY_AUTH_TOKEN: test-writer
-          THQ_OBSERVER_AUTH_TOKEN: test-reader
-          THQ_GRAPHQL_URL: http://127.0.0.1:8080/graphql
+          THQ_LINE_TOPOLOGY_PATH: src/static/join.csv
+          THQ_EVENTS_AUTH_TOKEN: events
+          THQ_TELEMETRY_AUTH_TOKEN: telemetry
+          THQ_OBSERVER_AUTH_TOKEN: observer
+          THQ_REFERENCE_URL: http://127.0.0.1:18831
         run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.106 --locked
           cargo build --locked
-          target/debug/thq-server --port 8080 &
-          trap 'kill "$!"' EXIT
-          curl --retry 20 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8080/healthz
-          python3 scripts/check-stop-comparison.py
+          target/debug/thq-server --host 127.0.0.1 --port 18831 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --fail "$THQ_REFERENCE_URL/healthz"
+          THQ_GRAPHQL_URL="$THQ_REFERENCE_URL/graphql" python3 scripts/check-stop-comparison.py
+          cd worker
+          npm ci
+          npm test

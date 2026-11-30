@@ -12,8 +12,10 @@
 //! device that simply went away (3), leaving the case where the app is alive
 //! but its position stopped advancing.
 
+#[cfg(not(target_arch = "wasm32"))]
 use sqlx::{postgres::PgArguments, query::QueryAs, Postgres};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::storage::Storage;
 
 /// Mean Earth radius used by [`haversine_meters`].
@@ -43,7 +45,9 @@ pub struct LocationFreezeQuery {
 }
 
 /// One detected gap, with the rows on either side of it.
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
 pub struct LocationFreezeRow {
     pub session_id: String,
     pub device: String,
@@ -72,7 +76,9 @@ pub struct LocationFreezeRow {
 
 /// Per-session rollup. Sessions without any freeze are included so two builds
 /// that ran the same segment can be compared side by side.
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
 pub struct LocationFreezeSessionRow {
     pub session_id: String,
     pub device: String,
@@ -94,7 +100,9 @@ pub struct LocationFreezeSessionRow {
 
 /// Rollup by line / segment / device / build. Groups without any freeze are
 /// included for the same reason as [`LocationFreezeSessionRow`].
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
+#[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
 pub struct LocationFreezeSummaryRow {
     pub line_id: Option<i32>,
     pub segment_id: Option<String>,
@@ -136,6 +144,7 @@ pub struct LocationFreezeSummaryRow {
 /// `$6` device, `$7` app_version, `$8` platform, `$9` channel,
 /// `$10` gap_threshold_ms, `$11` speed_threshold_kmh, `$12` require_app_alive,
 /// `$13` limit.
+#[cfg(not(target_arch = "wasm32"))]
 const COMMON_CTE: &str = r#"
 WITH candidate_sessions AS (
   SELECT DISTINCT c.session_id
@@ -206,6 +215,7 @@ freezes_alive AS (
 "#;
 
 /// Tail of the detail query: one row per detected gap, newest first.
+#[cfg(not(target_arch = "wasm32"))]
 const FREEZES_TAIL: &str = r#"
 SELECT f.session_id,
        f.device,
@@ -240,6 +250,7 @@ LIMIT $13
 /// otherwise split the same ride into one row per line and each of those rows
 /// would report only part of the session. The lines are exposed as an array
 /// instead.
+#[cfg(not(target_arch = "wasm32"))]
 const SESSIONS_TAIL: &str = r#"
 , session_stats AS (
   SELECT s.session_id, s.device,
@@ -254,12 +265,12 @@ const SESSIONS_TAIL: &str = r#"
   GROUP BY s.session_id, s.device, s.eff_app_version, s.eff_platform, s.eff_channel
 ),
 session_freezes AS (
-  SELECT f.session_id,
+  SELECT f.session_id, f.device, f.eff_app_version, f.eff_platform, f.eff_channel,
          COUNT(*)::int AS freeze_count,
          MAX(f.gap_ms)::bigint AS max_gap_ms,
          COALESCE(SUM(f.gap_ms), 0)::bigint AS total_gap_ms
   FROM freezes_alive f
-  GROUP BY f.session_id
+  GROUP BY f.session_id, f.device, f.eff_app_version, f.eff_platform, f.eff_channel
 )
 SELECT s.session_id,
        s.device,
@@ -276,11 +287,16 @@ SELECT s.session_id,
        COALESCE(f.total_gap_ms, 0)::bigint AS total_gap_ms
 FROM session_stats s
 LEFT JOIN session_freezes f ON f.session_id = s.session_id
+  AND f.device = s.device
+  AND f.eff_app_version IS NOT DISTINCT FROM s.eff_app_version
+  AND f.eff_platform IS NOT DISTINCT FROM s.eff_platform
+  AND f.eff_channel IS NOT DISTINCT FROM s.eff_channel
 ORDER BY s.started_at DESC
 LIMIT $13
 "#;
 
 /// Tail of the aggregated query, grouped by line / segment / device / build.
+#[cfg(not(target_arch = "wasm32"))]
 const SUMMARY_TAIL: &str = r#"
 , group_stats AS (
   SELECT s.line_id, s.segment_id, s.device,
@@ -329,11 +345,13 @@ LIMIT $13
 "#;
 
 /// Concatenates the shared CTE with a query-specific tail.
+#[cfg(not(target_arch = "wasm32"))]
 fn freeze_sql(tail: &str) -> String {
     format!("{COMMON_CTE}{tail}")
 }
 
 /// Applies the 13 shared bind parameters in the order documented on [`COMMON_CTE`].
+#[cfg(not(target_arch = "wasm32"))]
 fn bind_filter<'q, T>(
     query: QueryAs<'q, Postgres, T, PgArguments>,
     filter: &'q LocationFreezeQuery,
@@ -371,6 +389,7 @@ pub(crate) fn haversine_meters(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f6
     2.0 * EARTH_RADIUS_METERS * a.sqrt().atan2((1.0 - a).max(0.0).sqrt())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Storage {
     /// Detected location freezes, newest gap first.
     ///

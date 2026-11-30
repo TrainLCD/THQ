@@ -119,11 +119,16 @@ impl LineTopology {
 
     fn from_join_csv(path: impl AsRef<Path>) -> anyhow::Result<Self> {
         let path_ref = path.as_ref();
+        let file = fs::File::open(path_ref)
+            .with_context(|| format!("failed to open topology CSV at {}", path_ref.display()))?;
+        Self::read_csv(file, &path_ref.display().to_string())
+    }
+
+    pub(crate) fn read_csv(reader: impl std::io::Read, source: &str) -> anyhow::Result<Self> {
         let mut rdr = csv::ReaderBuilder::new()
             .has_headers(true)
             .flexible(true)
-            .from_path(path_ref)
-            .with_context(|| format!("failed to open topology CSV at {}", path_ref.display()))?;
+            .from_reader(reader);
 
         #[derive(Deserialize)]
         struct Row {
@@ -137,7 +142,7 @@ impl LineTopology {
             let row: Row = rec.with_context(|| {
                 format!(
                     "failed to parse row in {} as (line_cd, station_cd1, station_cd2)",
-                    path_ref.display()
+                    source
                 )
             })?;
             edges
@@ -151,8 +156,7 @@ impl LineTopology {
             let graph = LineGraph::from_pairs(line_id, &pairs).with_context(|| {
                 format!(
                     "failed to build station graph for line {} from {}",
-                    line_id,
-                    path_ref.display()
+                    line_id, source
                 )
             })?;
             lines.insert(line_id, graph);
@@ -161,7 +165,7 @@ impl LineTopology {
         if lines.is_empty() {
             anyhow::bail!(
                 "no rows parsed from {}; did you point THQ_LINE_TOPOLOGY_PATH to join.csv?",
-                path_ref.display()
+                source
             );
         }
 
@@ -251,6 +255,7 @@ impl LineGraph {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub struct Segment {
     pub line_id: i32,
     pub from_station_id: i32,
@@ -267,12 +272,14 @@ impl Segment {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 struct StationPoint {
     station_id: i32,
     line_id: i32,
 }
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 struct DeviceTrack {
     last_station: Option<StationPoint>,
     prev_station: Option<StationPoint>,
@@ -281,10 +288,14 @@ struct DeviceTrack {
     last_seen: u64,
 }
 
+const TRACK_TTL_MS: u64 = 6 * 60 * 60 * 1_000;
+
 #[derive(Clone, Default)]
 pub struct SegmentEstimator {
     topology: LineTopology,
     tracks: Arc<RwLock<HashMap<String, DeviceTrack>>>,
+    #[cfg(target_arch = "wasm32")]
+    durable_write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SegmentEstimator {
@@ -292,14 +303,18 @@ impl SegmentEstimator {
         Self {
             topology,
             tracks: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(target_arch = "wasm32")]
+            durable_write: Default::default(),
         }
     }
 
     /// Annotate the outgoing location with the inferred segment (if available).
     pub async fn annotate(&self, loc: OutgoingLocation) -> OutgoingLocation {
         let segment = self.estimate_segment(&loc).await;
-        let mut enriched = loc;
+        Self::with_segment(loc, segment)
+    }
 
+    fn with_segment(mut enriched: OutgoingLocation, segment: Option<Segment>) -> OutgoingLocation {
         if let Some(seg) = segment {
             enriched.from_station_id = Some(seg.from_station_id);
             enriched.to_station_id = Some(seg.to_station_id);
@@ -319,6 +334,52 @@ impl SegmentEstimator {
         let mut tracks = self.tracks.write().await;
         Self::prune_stale_tracks(&mut tracks, loc.timestamp);
         let track = tracks.entry(loc.device.clone()).or_default();
+        self.advance(track, loc, stations)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn persist_durable(
+        &self,
+        loc: OutgoingLocation,
+        storage: &crate::storage::Storage,
+    ) -> anyhow::Result<OutgoingLocation> {
+        let Some(stations) = self.topology.stations(loc.line_id) else {
+            let loc = Self::with_segment(loc, None);
+            storage.store_location(&loc).await?;
+            return Ok(loc);
+        };
+        let cutoff = loc.timestamp.saturating_sub(TRACK_TTL_MS) as f64;
+        // Keep other location mutations from reading this device's old track during the D1 write.
+        let _write = self.durable_write.lock().await;
+        let saved = storage
+            .0
+            .track(&loc.device, cutoff)
+            .map_err(|_| anyhow!("failed to read segment history"))?;
+        let mut track = saved
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        let segment = self.advance(&mut track, &loc, stations);
+        let track = serde_json::to_string(&track)?;
+        let loc = Self::with_segment(loc, segment);
+        storage.store_location(&loc).await?;
+        if storage
+            .0
+            .save_track(&loc.device, loc.timestamp as f64, cutoff, &track)
+            .is_err()
+        {
+            crate::log_error("Location persisted but segment history update failed");
+        }
+        Ok(loc)
+    }
+
+    fn advance(
+        &self,
+        track: &mut DeviceTrack,
+        loc: &OutgoingLocation,
+        stations: &[i32],
+    ) -> Option<Segment> {
         track.last_seen = loc.timestamp;
 
         match loc.state {
@@ -467,8 +528,7 @@ impl SegmentEstimator {
     }
 
     fn prune_stale_tracks(tracks: &mut HashMap<String, DeviceTrack>, now: u64) {
-        const TRACK_TTL_SECS: u64 = 6 * 60 * 60; // 6 hours
-        tracks.retain(|_, t| now.saturating_sub(t.last_seen) <= TRACK_TTL_SECS);
+        tracks.retain(|_, t| now.saturating_sub(t.last_seen) <= TRACK_TTL_MS);
     }
 }
 
@@ -670,7 +730,7 @@ mod tests {
 
         // far future update should remove old track before adding new device
         let future = OutgoingLocation {
-            timestamp: 6 * 60 * 60 + 2, // past TTL
+            timestamp: 6 * 60 * 60 * 1_000 + 2, // past TTL
             device: "new_dev".into(),
             ..first
         };

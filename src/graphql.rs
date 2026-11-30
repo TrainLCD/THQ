@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 use async_graphql::{
     Context, EmptySubscription, Enum, InputObject, Object, Result, Schema, SimpleObject, ID,
@@ -346,10 +350,9 @@ impl QueryRoot {
         if !ctx.data::<RequestAuth>()?.can_read_events {
             return Err("unauthorized: a valid observer bearer token is required".into());
         }
-        let pool = ctx.data::<Storage>()?.pool()?;
-        Ok(sqlx::query_as(include_str!("stop_comparison_summary.sql"))
-            .bind(session_ids)
-            .fetch_one(pool)
+        Ok(ctx
+            .data::<Storage>()?
+            .stop_comparison_summary(session_ids)
             .await?)
     }
 
@@ -943,7 +946,7 @@ impl MutationRoot {
         if !ctx.data::<RequestAuth>()?.can_send_location {
             return Err("unauthorized: a valid telemetry bearer token is required".into());
         }
-        input.store(ctx.data::<Storage>()?.pool()?).await?;
+        input.store(ctx.data::<Storage>()?).await?;
         Ok(true)
     }
 
@@ -1030,16 +1033,8 @@ impl MutationRoot {
             },
         };
 
-        match serde_json::to_string(&OutgoingMessage::Log(log.clone())) {
-            Ok(serialized) => hub.broadcast(serialized).await,
-            Err(err) => {
-                tracing::error!(?err, "failed to serialize log message");
-            }
-        }
-
-        if let Err(err) = storage.store_log(&log).await {
-            tracing::error!(?err, "failed to persist log event");
-        }
+        let serialized = serde_json::to_string(&OutgoingMessage::Log(log.clone()))?;
+        hub.deliver(serialized, storage.store_log(&log)).await?;
 
         Ok(SendLogEventPayload {
             session_id: log.session_id,
@@ -1122,16 +1117,9 @@ impl MutationRoot {
             properties: input.properties,
         };
 
-        match serde_json::to_string(&OutgoingMessage::Interaction(event.clone())) {
-            Ok(serialized) => hub.broadcast(serialized).await,
-            Err(err) => {
-                tracing::error!(?err, "failed to serialize interaction message");
-            }
-        }
-
-        if let Err(err) = storage.store_interaction(&event).await {
-            tracing::error!(?err, "failed to persist interaction event");
-        }
+        let serialized = serde_json::to_string(&OutgoingMessage::Interaction(event.clone()))?;
+        hub.deliver(serialized, storage.store_interaction(&event))
+            .await?;
 
         Ok(SendInteractionEventPayload {
             session_id: event.session_id,
@@ -1266,18 +1254,17 @@ impl MutationRoot {
             channel: input.channel,
         };
 
+        #[cfg(not(target_arch = "wasm32"))]
         let loc = segmenter.annotate(loc).await;
+        #[cfg(target_arch = "wasm32")]
+        let loc = segmenter.persist_durable(loc, storage).await?;
 
-        match serde_json::to_string(&OutgoingMessage::LocationUpdate(loc.clone())) {
-            Ok(serialized) => hub.broadcast(serialized).await,
-            Err(err) => {
-                tracing::error!(?err, "failed to serialize location_update message");
-            }
-        }
-
-        if let Err(err) = storage.store_location(&loc).await {
-            tracing::error!(?err, "failed to persist location_update");
-        }
+        let serialized = serde_json::to_string(&OutgoingMessage::LocationUpdate(loc.clone()))?;
+        #[cfg(target_arch = "wasm32")]
+        hub.publish(&serialized);
+        #[cfg(not(target_arch = "wasm32"))]
+        hub.deliver(serialized, storage.store_location(&loc))
+            .await?;
 
         let warning = input
             .coords

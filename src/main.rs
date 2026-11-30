@@ -1,3 +1,4 @@
+mod rows;
 mod config;
 mod domain;
 mod freeze;

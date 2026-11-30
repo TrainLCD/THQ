@@ -51,4 +51,9 @@ expected = dict(rides=1, totalSegments=5, disagreementSegments=3, magneticMissin
                 detectedWithoutMagnetic=2)
 result = graphql(read, summary, {"ids": [ride]})
 assert result == {"data": {"stopComparisonSummary": expected}}, result
+# An explicit empty list selects no rides; a mixed list only selects matches.
+empty = graphql(read, summary, {"ids": []})
+assert empty == {"data": {"stopComparisonSummary": dict.fromkeys(expected, 0)}}, empty
+mixed = graphql(read, summary, {"ids": [ride, ride + "-absent"]})
+assert mixed == result, mixed
 print("Verified persisted comparison for", ride)

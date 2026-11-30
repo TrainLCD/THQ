@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "thq-staging",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "build": { "command": "./build.sh" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "thq-staging",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "TelemetryHub" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelemetryHub"] }],
+}

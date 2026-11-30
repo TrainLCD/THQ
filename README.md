@@ -39,6 +39,10 @@ THQ_TELEMETRY_AUTH_TOKEN=telemetry-secret \
 cargo run -- --host 0.0.0.0 --port 8080
 ```
 
+### Cloudflare Workers
+
+See [Workers setup, deployment and rollback](docs/cloudflare-workers.md) for the Rust/Wasm deployment with Durable Objects and D1.
+
 ### Docker Compose
 
 ```bash
