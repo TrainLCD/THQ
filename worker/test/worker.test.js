@@ -77,6 +77,11 @@ test(
       assert.equal(res.status, 200, body);
       return JSON.parse(body);
     };
+    const malformed = await mf.dispatchFetch("http://local/graphql", {
+      method: "POST",
+      body: "{",
+    });
+    assert.equal(malformed.status, 400);
     const ride = crypto.randomUUID();
     const time = Date.UTC(2026, 0, 1);
     const from = new Date(time).toISOString(),
@@ -140,6 +145,7 @@ test(
     assert.equal(result.errors, undefined, JSON.stringify(result.errors));
     const data = result.data;
     assert.equal(data.locations[0].segmentId, "1002:100202:100203");
+    assert.equal(data.locations[1].segmentId, "1002:100201:100202");
     assert.deepEqual(data.interactionEvents, [{ properties: { ok: true } }]);
     assert.deepEqual(data.logEvents, [{ message: "alive" }]);
     assert.equal(data.accuracyByLine.buckets[0].p90Accuracy, 46);

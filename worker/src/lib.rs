@@ -65,8 +65,10 @@ impl Api {
         events: bool,
         location: bool,
         observer: bool,
-    ) -> Result<String, JsError> {
-        let request: async_graphql::Request = serde_json::from_str(&request)?;
+    ) -> Result<Option<String>, JsError> {
+        let Ok(request) = serde_json::from_str::<async_graphql::Request>(&request) else {
+            return Ok(None);
+        };
         let response = self
             .0
             .execute(request.data(RequestAuth {
@@ -75,6 +77,6 @@ impl Api {
                 can_read_events: observer,
             }))
             .await;
-        Ok(serde_json::to_string(&response)?)
+        Ok(Some(serde_json::to_string(&response)?))
     }
 }

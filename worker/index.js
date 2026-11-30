@@ -53,11 +53,13 @@ export class TelemetryHub extends DurableObject {
       const body = await request.text();
       try {
         const response = await this.api.execute(body, ...scopes);
+        if (response == null)
+          return new Response("Invalid GraphQL request", { status: 400 });
         return new Response(response, {
           headers: { "Content-Type": "application/json" },
         });
       } catch {
-        return new Response("Invalid GraphQL request", { status: 400 });
+        return new Response("Internal server error", { status: 500 });
       }
     }
     if (

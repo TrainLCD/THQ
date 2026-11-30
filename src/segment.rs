@@ -288,7 +288,7 @@ struct DeviceTrack {
     last_seen: u64,
 }
 
-const TRACK_TTL: u64 = 6 * 60 * 60;
+const TRACK_TTL_MS: u64 = 6 * 60 * 60 * 1_000;
 
 #[derive(Clone, Default)]
 pub struct SegmentEstimator {
@@ -342,7 +342,7 @@ impl SegmentEstimator {
         let Some(stations) = self.topology.stations(loc.line_id) else {
             return Ok(Self::with_segment(loc, None));
         };
-        let cutoff = loc.timestamp.saturating_sub(TRACK_TTL) as f64;
+        let cutoff = loc.timestamp.saturating_sub(TRACK_TTL_MS) as f64;
         let saved = bindings
             .track(&loc.device, cutoff)
             .map_err(|_| anyhow!("failed to read segment history"))?;
@@ -516,7 +516,7 @@ impl SegmentEstimator {
     }
 
     fn prune_stale_tracks(tracks: &mut HashMap<String, DeviceTrack>, now: u64) {
-        tracks.retain(|_, t| now.saturating_sub(t.last_seen) <= TRACK_TTL);
+        tracks.retain(|_, t| now.saturating_sub(t.last_seen) <= TRACK_TTL_MS);
     }
 }
 
@@ -718,7 +718,7 @@ mod tests {
 
         // far future update should remove old track before adding new device
         let future = OutgoingLocation {
-            timestamp: 6 * 60 * 60 + 2, // past TTL
+            timestamp: 6 * 60 * 60 * 1_000 + 2, // past TTL
             device: "new_dev".into(),
             ..first
         };
