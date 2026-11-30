@@ -265,12 +265,12 @@ const SESSIONS_TAIL: &str = r#"
   GROUP BY s.session_id, s.device, s.eff_app_version, s.eff_platform, s.eff_channel
 ),
 session_freezes AS (
-  SELECT f.session_id,
+  SELECT f.session_id, f.device, f.eff_app_version, f.eff_platform, f.eff_channel,
          COUNT(*)::int AS freeze_count,
          MAX(f.gap_ms)::bigint AS max_gap_ms,
          COALESCE(SUM(f.gap_ms), 0)::bigint AS total_gap_ms
   FROM freezes_alive f
-  GROUP BY f.session_id
+  GROUP BY f.session_id, f.device, f.eff_app_version, f.eff_platform, f.eff_channel
 )
 SELECT s.session_id,
        s.device,
@@ -287,6 +287,10 @@ SELECT s.session_id,
        COALESCE(f.total_gap_ms, 0)::bigint AS total_gap_ms
 FROM session_stats s
 LEFT JOIN session_freezes f ON f.session_id = s.session_id
+  AND f.device = s.device
+  AND f.eff_app_version IS NOT DISTINCT FROM s.eff_app_version
+  AND f.eff_platform IS NOT DISTINCT FROM s.eff_platform
+  AND f.eff_channel IS NOT DISTINCT FROM s.eff_channel
 ORDER BY s.started_at DESC
 LIMIT $13
 "#;

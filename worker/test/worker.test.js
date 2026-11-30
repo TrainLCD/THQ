@@ -90,8 +90,9 @@ test(
       ts,
       station,
       accuracy,
+      version = "",
     ) => `mutation {sendLocation(input: { sessionId:"${ride}",device:"${ride}",state:arrived,
-    stationId:${station}, lineId:1002,coords:{latitude:35,longitude:139,speed:90,accuracy:${accuracy}},timestamp:${ts}}){sessionId}}`;
+    ${version} stationId:${station}, lineId:1002,coords:{latitude:35,longitude:139,speed:90,accuracy:${accuracy}},timestamp:${ts}}){sessionId}}`;
     const interaction = `mutation {sendInteractionEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,
     channel:canary,eventName:"check",properties:{ok:true},timestamp:${time + 2000}}){sessionId}}`;
     const log = `mutation {sendLogEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,channel:canary,
@@ -125,12 +126,24 @@ test(
     await ingest(log, "events");
     assert.equal((await live).log.message, "alive");
     await ingest(interaction, "events");
+    await db
+      .prepare(
+        "CREATE TRIGGER fail_location BEFORE INSERT ON location_logs BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      )
+      .run();
+    assert.ok(
+      (await gql(location(time + 70000, 100202, 30), "telemetry")).errors,
+    );
+    await db.prepare("DROP TRIGGER fail_location").run();
     await ingest(location(time + 70000, 100202, 30), "telemetry");
     socket.close();
     await mf.dispose();
     mf = new Miniflare(convertV4MiniflareOptions(options));
 
-    await ingest(location(time + 71000, 100203, 50), "telemetry");
+    await ingest(
+      location(time + 71000, 100203, 50, 'appVersion:"second-build"'),
+      "telemetry",
+    );
     const filter = `{from:"${from}",to:"${to}",sessionId:"${ride}"}`;
     const query = `{
     locations(sessionId:"${ride}") {segmentId timestamp coords { accuracy }}
@@ -153,7 +166,8 @@ test(
       { gapMs: 70000, aliveEventCount: 2, appVersion: "canary-test" },
     ]);
     assert.deepEqual(data.locationFreezeSessions, [
-      { lineIds: [1002], freezeCount: 1, locationCount: 3, maxGapMs: 70000 },
+      { lineIds: [1002], freezeCount: 0, locationCount: 1, maxGapMs: null },
+      { lineIds: [1002], freezeCount: 1, locationCount: 2, maxGapMs: 70000 },
     ]);
     if (process.env.THQ_REFERENCE_URL)
       assert.deepEqual(data, (await gql(query, "observer", true)).data);

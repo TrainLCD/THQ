@@ -22,6 +22,9 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn log_error(message: &str);
+
     #[derive(Clone)]
     pub type Bindings;
 
@@ -32,8 +35,13 @@ extern "C" {
     fn track(this: &Bindings, device: &str, cutoff: f64) -> Result<Option<String>, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = saveTrack)]
-    fn save_track(this: &Bindings, device: &str, timestamp: f64, data: &str)
-        -> Result<(), JsValue>;
+    fn save_track(
+        this: &Bindings,
+        device: &str,
+        timestamp: f64,
+        cutoff: f64,
+        data: &str,
+    ) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn publish(this: &Bindings, message: &str) -> Result<(), JsValue>;

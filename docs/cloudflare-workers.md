@@ -4,9 +4,10 @@ The Worker exposes the existing GraphQL schema at `POST /graphql`, the WebSocket
 
 ## Local development
 
-Install Node.js 24 and the repository's Rust toolchain. Run the following from the repository root.
+Install Node.js 24, Python 3, and the repository's Rust toolchain. Run the following from the repository root.
 
 ```sh
+python3 --version
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.106 --locked
 cd worker

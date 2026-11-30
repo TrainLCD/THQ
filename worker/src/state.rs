@@ -10,8 +10,13 @@ impl TelemetryHub {
         persist: impl std::future::Future<Output = anyhow::Result<()>>,
     ) -> anyhow::Result<()> {
         persist.await?;
-        self.0
-            .publish(&message)
-            .map_err(|_| anyhow::anyhow!("failed to publish telemetry"))
+        self.publish(&message);
+        Ok(())
+    }
+
+    pub fn publish(&self, message: &str) {
+        if self.0.publish(message).is_err() {
+            crate::log_error("Telemetry persisted but WebSocket publication failed");
+        }
     }
 }

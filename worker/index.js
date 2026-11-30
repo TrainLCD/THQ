@@ -143,13 +143,17 @@ class TelemetryBindings {
   }
 
   track(device, cutoff) {
-    this.sql.exec("DELETE FROM tracks WHERE last_seen < ?", cutoff);
     return this.sql
-      .exec("SELECT data FROM tracks WHERE device = ?", device)
+      .exec(
+        "SELECT data FROM tracks WHERE device = ? AND last_seen >= ?",
+        device,
+        cutoff,
+      )
       .toArray()[0]?.data;
   }
 
-  saveTrack(device, timestamp, data) {
+  saveTrack(device, timestamp, cutoff, data) {
+    this.sql.exec("DELETE FROM tracks WHERE last_seen < ?", cutoff);
     this.sql.exec(
       "INSERT OR REPLACE INTO tracks(device, last_seen, data) VALUES (?, ?, ?)",
       device,

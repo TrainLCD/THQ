@@ -1257,9 +1257,12 @@ impl MutationRoot {
         #[cfg(not(target_arch = "wasm32"))]
         let loc = segmenter.annotate(loc).await;
         #[cfg(target_arch = "wasm32")]
-        let loc = segmenter.annotate_durable(loc, &storage.0)?;
+        let loc = segmenter.persist_durable(loc, storage).await?;
 
         let serialized = serde_json::to_string(&OutgoingMessage::LocationUpdate(loc.clone()))?;
+        #[cfg(target_arch = "wasm32")]
+        hub.publish(&serialized);
+        #[cfg(not(target_arch = "wasm32"))]
         hub.deliver(serialized, storage.store_location(&loc))
             .await?;
 

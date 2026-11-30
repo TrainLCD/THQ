@@ -294,6 +294,8 @@ const TRACK_TTL_MS: u64 = 6 * 60 * 60 * 1_000;
 pub struct SegmentEstimator {
     topology: LineTopology,
     tracks: Arc<RwLock<HashMap<String, DeviceTrack>>>,
+    #[cfg(target_arch = "wasm32")]
+    durable_write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SegmentEstimator {
@@ -301,6 +303,8 @@ impl SegmentEstimator {
         Self {
             topology,
             tracks: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(target_arch = "wasm32")]
+            durable_write: Default::default(),
         }
     }
 
@@ -334,16 +338,21 @@ impl SegmentEstimator {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn annotate_durable(
+    pub async fn persist_durable(
         &self,
         loc: OutgoingLocation,
-        bindings: &crate::Bindings,
+        storage: &crate::storage::Storage,
     ) -> anyhow::Result<OutgoingLocation> {
         let Some(stations) = self.topology.stations(loc.line_id) else {
-            return Ok(Self::with_segment(loc, None));
+            let loc = Self::with_segment(loc, None);
+            storage.store_location(&loc).await?;
+            return Ok(loc);
         };
         let cutoff = loc.timestamp.saturating_sub(TRACK_TTL_MS) as f64;
-        let saved = bindings
+        // Keep other location mutations from reading this device's old track during the D1 write.
+        let _write = self.durable_write.lock().await;
+        let saved = storage
+            .0
             .track(&loc.device, cutoff)
             .map_err(|_| anyhow!("failed to read segment history"))?;
         let mut track = saved
@@ -352,14 +361,17 @@ impl SegmentEstimator {
             .transpose()?
             .unwrap_or_default();
         let segment = self.advance(&mut track, &loc, stations);
-        bindings
-            .save_track(
-                &loc.device,
-                loc.timestamp as f64,
-                &serde_json::to_string(&track)?,
-            )
-            .map_err(|_| anyhow!("failed to save segment history"))?;
-        Ok(Self::with_segment(loc, segment))
+        let track = serde_json::to_string(&track)?;
+        let loc = Self::with_segment(loc, segment);
+        storage.store_location(&loc).await?;
+        if storage
+            .0
+            .save_track(&loc.device, loc.timestamp as f64, cutoff, &track)
+            .is_err()
+        {
+            crate::log_error("Location persisted but segment history update failed");
+        }
+        Ok(loc)
     }
 
     fn advance(
