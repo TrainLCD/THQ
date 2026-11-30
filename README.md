@@ -484,3 +484,46 @@ src/
 ## License
 
 [MIT License](./LICENSE)
+
+### カナリアの磁気併用停車判定
+
+MobileApp #7583 は検証用テレメトリを有効にしたカナリアで、終了した全区間を
+`POST /graphql` に telemetry bearer token で送る。次は送信例。
+`appVersion` はビルド番号を含める。候補時刻と任意の実発着時刻は同一のミリ秒時間軸を使う。
+候補なしは空配列、未記録の実発着は省略または null とする。
+手動ラベルも含めて区間を確定してから送信し、再送時は同じ内容を使う。
+`sessionId` と乗車内の `segmentIndex` の組で初回だけ保存する。DB 未設定・保存失敗は GraphQL エラーとなる。
+
+```graphql
+mutation {
+  sendStopComparison(input: {
+    sessionId: "ride-a", segmentIndex: 0, fromStationId: 1, toStationId: 2,
+    appVersion: "10.20.4(3044)", platform: ios, osVersion: "26.2",
+    withMagnetic: [62000], withoutMagnetic: [20000, 62000],
+    magneticMissing: false, magneticFallback: false,
+    departureMs: 1000, arrivalMs: 60000
+  })
+}
+```
+
+observer bearer token で乗車を指定して集計する。`sessionIds` を省略すると全乗車を集計する。
+
+```graphql
+{
+  stopComparisonSummary(sessionIds: ["ride-a", "ride-b"]) {
+    rides totalSegments disagreementSegments magneticMissingSegments magneticFallbackSegments
+    labeledSegments resolvedFalseStops introducedFalseStops
+    targetArrivals detectedWithMagnetic detectedWithoutMagnetic
+  }
+}
+```
+
+- 不一致は、時刻順にそろえた候補列が異なる区間を数える。手動ラベルの有無を問わない。
+- 実発着が両方ある区間が駅間誤停車の評価対象。実発車より後、実到着の5秒前より前に候補が1件以上あれば、その区間を誤停車ありとする。
+- 実到着のある区間が到着検出率の分母。前後5秒（両端含む）に候補が何件あっても検出は1駅と数える。
+- しきい値の調整に使わなかった複数乗車を指定し、誤停車を解消した区間が新たに発生した区間を上回り、到着検出率も維持できれば改善と判断する。
+
+収集開始前に検証用 PostgreSQL に接続した THQ を起動し、`THQ_GRAPHQL_URL` と
+`THQ_TELEMETRY_AUTH_TOKEN`、`THQ_OBSERVER_AUTH_TOKEN` を設定して
+`python3 scripts/check-stop-comparison.py` を実行する。固有の合成セッションを保存し、
+認証、再送、ラベル別の集計を実際の受信経路で確認する。
