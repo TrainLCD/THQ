@@ -6,7 +6,7 @@ import os
 import sys
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -24,7 +24,8 @@ def graphql(query, variables):
     token = os.environ["THQ_OBSERVER_AUTH_TOKEN"]
     request = Request(url, data=json.dumps(dict(query=query, variables=variables)).encode(),
                       headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with build_opener(NoRedirect).open(request, timeout=20) as response:
+    proxy = ProxyHandler({}) if address.scheme == "http" else ProxyHandler()
+    with build_opener(proxy, NoRedirect).open(request, timeout=20) as response:
         result = json.load(response)
     if result.get("errors"):
         raise ValueError("; ".join(error["message"] for error in result["errors"]))
