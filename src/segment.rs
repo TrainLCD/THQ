@@ -414,17 +414,17 @@ impl SegmentEstimator {
 
         self.reset_track_if_line_changed(track, loc.line_id);
 
-        let prev = track.last_station.take();
-        if let Some(prev_station) = prev.clone() {
-            track.prev_station = Some(prev_station);
+        // A second report at the same station is not another leg of the trip.
+        if track.last_station.as_ref().map(|s| s.station_id) == Some(station_id) {
+            return None;
         }
 
-        let current = StationPoint {
+        track.prev_station = track.last_station.replace(StationPoint {
             station_id,
             line_id: loc.line_id,
-        };
+        });
 
-        let segment = prev.as_ref().and_then(|prev_station| {
+        let segment = track.prev_station.as_ref().and_then(|prev_station| {
             let neighbors = self.topology.neighbors(loc.line_id, prev_station.station_id);
             if neighbors.is_some_and(|n| n.contains(&station_id)) {
                 Some(Segment {
@@ -438,16 +438,7 @@ impl SegmentEstimator {
             }
         });
 
-        if segment.is_none() {
-            // Keep prior direction if we revisited the same station, but avoid stale segments.
-            track.last_segment = None;
-        }
-
-        if let Some(seg) = segment.clone() {
-            track.last_segment = Some(seg);
-        }
-
-        track.last_station = Some(current);
+        track.last_segment = segment.clone();
         segment
     }
 
@@ -480,22 +471,18 @@ impl SegmentEstimator {
             }
         };
 
-        // Prefer continuing away from the previous station to maintain direction.
-        let preferred_avoid = track.prev_station.as_ref().map(|p| p.station_id);
-        let mut candidates: Vec<i32> = neighbors
+        // The topology determines the onward segment only if one neighbor remains.
+        let previous_station_id = track.prev_station.as_ref().map(|p| p.station_id);
+        let mut candidates = neighbors
             .iter()
             .copied()
-            .filter(|n| Some(*n) != preferred_avoid)
-            .collect();
+            .filter(|n| Some(*n) != previous_station_id);
 
-        if candidates.is_empty() {
-            // If only the previous station exists, we can't infer forward motion.
+        let to_station_id = candidates.next()?;
+        if candidates.next().is_some() {
             return None;
         }
 
-        // Deterministic pick: smallest station id.
-        candidates.sort_unstable();
-        let to_station_id = candidates[0];
         let seg = Segment {
             line_id: loc.line_id,
             from_station_id: last_station.station_id,
@@ -590,16 +577,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn uses_direction_for_moving_between_stations() {
-        let estimator = SegmentEstimator::new(topo());
+    async fn infers_direction_from_distinct_fukutoshin_line_stations() {
+        use MovementState::{Approaching, Arrived, Moving, Passing};
+
+        let topology =
+            LineTopology::read_csv(include_bytes!("static/join.csv").as_slice(), "join.csv")
+                .expect("bundled topology loads");
+        let estimator = SegmentEstimator::new(topology);
+        let ikebukuro = 2801009;
+        let zoshigaya = 2801010;
+        let nishi_waseda = 2801011;
 
         let base = OutgoingLocation {
             id: "1".into(),
             session_id: "sess".into(),
             device: "dev".into(),
             state: MovementState::Arrived,
-            station_id: Some(101),
-            line_id: 1,
+            station_id: Some(ikebukuro),
+            line_id: 28010,
             coords: crate::domain::OutgoingCoords {
                 latitude: 0.0,
                 longitude: 0.0,
@@ -617,26 +612,33 @@ mod tests {
             channel: None,
         };
 
-        let second = OutgoingLocation {
-            timestamp: 2,
-            station_id: Some(102),
-            ..base.clone()
-        };
-
-        let moving = OutgoingLocation {
-            state: MovementState::Moving,
-            station_id: None,
-            timestamp: 3,
-            ..base.clone()
-        };
-
-        let _ = estimator.annotate(base).await;
-        let _ = estimator.annotate(second).await;
-        let annotated_moving = estimator.annotate(moving).await;
-
-        assert_eq!(annotated_moving.segment_id.as_deref(), Some("1:102:103"));
-        assert_eq!(annotated_moving.from_station_id, Some(102));
-        assert_eq!(annotated_moving.to_station_id, Some(103));
+        let events = [
+            (Arrived, Some(ikebukuro), None),
+            (Moving, None, None),
+            (Arrived, Some(zoshigaya), Some((ikebukuro, zoshigaya))),
+            (Arrived, Some(zoshigaya), None),
+            (Moving, None, Some((zoshigaya, nishi_waseda))),
+            (Approaching, None, Some((zoshigaya, nishi_waseda))),
+            (Passing, Some(nishi_waseda), Some((zoshigaya, nishi_waseda))),
+            (Arrived, Some(zoshigaya), Some((nishi_waseda, zoshigaya))),
+            (Passing, Some(zoshigaya), None),
+            (Moving, None, Some((zoshigaya, ikebukuro))),
+        ];
+        for (i, (state, station_id, expected)) in events.into_iter().enumerate() {
+            let location = estimator
+                .annotate(OutgoingLocation {
+                    timestamp: i as u64 + 1,
+                    state,
+                    station_id,
+                    ..base.clone()
+                })
+                .await;
+            assert_eq!(
+                location.from_station_id.zip(location.to_station_id),
+                expected,
+                "event {i} ({state:?})"
+            );
+        }
     }
 
     #[test]
