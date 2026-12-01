@@ -531,3 +531,7 @@ observer bearer token で乗車を指定して集計する。`sessionIds` を省
 `THQ_TELEMETRY_AUTH_TOKEN`、`THQ_OBSERVER_AUTH_TOKEN` を設定して
 `python3 scripts/check-stop-comparison.py` を実行する。固有の合成セッションを保存し、
 認証、再送、ラベル別の集計を実際の受信経路で確認する。
+
+### AIで乗車症状を調べる
+
+このリポジトリを開いた Codex に「さっきのカナリアで停車後も駅名が変わらなかった」のように伝えると、[調査手順](AGENTS.md)に沿って THQ の履歴を照合できる。開発環境に既存の GraphQL エンドポイントを `THQ_GRAPHQL_URL`、観測用トークンを `THQ_OBSERVER_AUTH_TOKEN` として設定する。Python 3.8 以降で動作する。テレメトリ未送信の乗車や DO だけにある内部状態は対象外。

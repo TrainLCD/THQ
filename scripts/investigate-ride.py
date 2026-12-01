@@ -1,0 +1,97 @@
+"""Read-only THQ evidence lookup for a repository-aware assistant."""
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import sys
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def graphql(query, variables):
+    url = os.environ["THQ_GRAPHQL_URL"]
+    address = urlsplit(url)
+    if address.scheme != "https" and not (
+        address.scheme == "http" and address.hostname in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("THQ_GRAPHQL_URL requires HTTPS or local HTTP")
+    token = os.environ["THQ_OBSERVER_AUTH_TOKEN"]
+    request = Request(url, data=json.dumps(dict(query=query, variables=variables)).encode(),
+                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    proxy = ProxyHandler({}) if address.scheme == "http" else ProxyHandler()
+    with build_opener(proxy, NoRedirect).open(request, timeout=20) as response:
+        result = json.load(response)
+    if result.get("errors"):
+        raise ValueError("; ".join(error["message"] for error in result["errors"]))
+    return result["data"]
+
+
+def instant(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        raise ValueError("timestamps require a timezone")
+    return dt
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--from", dest="start", type=instant)
+    cli.add_argument("--to", dest="end", type=instant)
+    modes = cli.add_subparsers(dest="mode", required=True)
+    sessions = modes.add_parser("sessions")
+    sessions.add_argument("--device")
+    sessions.add_argument("--line-id", type=int)
+    sessions.add_argument("--app-version")
+    evidence = modes.add_parser("evidence")
+    evidence.add_argument("session_id")
+    evidence.add_argument("--stop-comparison", action="store_true")
+    args = cli.parse_args()
+    end = args.end or datetime.now(timezone.utc)
+    start = args.start or end - timedelta(minutes=15)
+    if not timedelta(0) < end - start <= timedelta(hours=24):
+        cli.error("choose a positive window up to 24 hours")
+    window = {"from": start.isoformat(), "to": end.isoformat()}
+    if args.mode == "sessions":
+        filters = dict(device=args.device, lineId=args.line_id, appVersion=args.app_version)
+        filters = {key: value for key, value in filters.items() if value is not None}
+        query = """query($f: LocationFreezeFilter!) {
+          locationFreezeSessions(filter: $f, limit: 51) {
+            sessionId startedAt endedAt device lineIds platform channel appVersion locationCount freezeCount
+          }
+        }"""
+        rows = graphql(query, {"f": {**window, **filters}})["locationFreezeSessions"]
+        return dict(window=window, sessions=rows[:50], truncated=len(rows) > 50)
+
+    params = "sessionId: $id, from: $from, to: $to, limit: 121"
+    query = """query($id: String!, $from: DateTime!, $to: DateTime!) {
+      locations(PARAMS) { id timestamp state lineId stationId fromStationId toStationId
+                            coords { latitude longitude accuracy speed } }
+      logEvents(PARAMS) { id timestamp type level message }
+      interactionEvents(PARAMS) { id timestamp eventName properties }
+    }""".replace("PARAMS", params)
+    streams = graphql(query, {"id": args.session_id, **window})
+    timeline = sorted((dict(stream=name, **row) for name, rows in streams.items()
+                       for row in rows[:120]), key=lambda row: row["timestamp"])
+    result = dict(window=window, sessionId=args.session_id, timeline=timeline,
+                  truncatedStreams=[name for name, rows in streams.items() if len(rows) > 120])
+    if args.stop_comparison:
+        query = """query($ids: [String!]) { stopComparisonSummary(sessionIds: $ids) {
+          totalSegments disagreementSegments magneticMissingSegments magneticFallbackSegments
+          labeledSegments detectedWithMagnetic detectedWithoutMagnetic
+        } }"""
+        result["wholeSessionStopComparison"] = graphql(
+            query, {"ids": [args.session_id]})["stopComparisonSummary"]
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(), ensure_ascii=False))
+    except (KeyError, ValueError, URLError, TimeoutError) as error:
+        sys.exit(f"THQ lookup failed: {error}")
