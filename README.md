@@ -85,6 +85,19 @@ telemetry_auth_token = "change-me-telemetry"
 | `events_auth_token` | `THQ_EVENTS_AUTH_TOKEN` | — | Token allowed to send log and interaction events |
 | `telemetry_auth_token` | `THQ_TELEMETRY_AUTH_TOKEN` | — | Token allowed to send log/interaction events **and** location updates |
 
+## Orca error webhook
+
+Set `THQ_ORCA_WEBHOOK_URL` to the Orca automation webhook URL in the server
+environment or Docker Compose `.env`. For Workers, run
+`npx wrangler secret put THQ_ORCA_WEBHOOK_URL` from `worker/`.
+Leave it unset to disable notifications.
+
+Each accepted `sendLogEvent` with level `error` triggers one background HTTP
+POST with `Content-Type: application/json` and a body such as
+`{"eventId":"fa661487-a3e4-4e53-9be1-a8042a806cb7"}`. The ID matches the
+log event in the WebSocket stream and history. Delivery is best effort with a
+five-second timeout. Failures are logged and do not retry or fail the mutation.
+
 ## Authentication
 
 Three shared secrets grant exactly one role each:

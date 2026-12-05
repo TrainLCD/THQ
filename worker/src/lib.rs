@@ -46,6 +46,9 @@ extern "C" {
     ) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
+    fn notify_error(this: &Bindings, event_id: &str) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     fn publish(this: &Bindings, message: &str) -> Result<(), JsValue>;
 }
 

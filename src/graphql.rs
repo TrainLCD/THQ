@@ -1067,6 +1067,9 @@ impl MutationRoot {
 
         let serialized = serde_json::to_string(&OutgoingMessage::Log(log.clone()))?;
         hub.deliver(serialized, storage.store_log(&log)).await?;
+        if matches!(log.log.level, LogLevel::Error) {
+            hub.notify_error(&log.id);
+        }
 
         Ok(SendLogEventPayload {
             session_id: log.session_id,
@@ -1670,6 +1673,51 @@ mod tests {
         assert_eq!(v["channel"], "production");
         assert_eq!(v["log"]["message"], "hello");
         assert_eq!(v["timestamp"], 1706000000000u64);
+    }
+
+    #[tokio::test]
+    async fn error_webhook_posts_the_broadcast_id() {
+        use axum::{routing::post, Json, Router};
+        use tokio::time::{timeout, Duration};
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(body).await.unwrap();
+                }
+            }),
+        );
+        let server = axum::Server::bind(&"127.0.0.1:0".parse().unwrap());
+        let url = format!("http://{}", server.local_addr());
+        let receiver = tokio::spawn(server.serve(app.into_make_service()));
+        let hub = Arc::new(TelemetryHub::new(10).with_webhook(&url).unwrap());
+        let schema = test_schema(hub.clone());
+        let mutation = r#"mutation { sendLogEvent(input: {sessionId:"ride", appVersion:"1",
+            platform:ios, channel:production, timestamp:1, type:app, level:error,
+            message:"failure"}) {sessionId} }"#;
+        for level in ["warn", "error"] {
+            let response = schema
+                .execute(request(
+                    &mutation.replace("level:error", &format!("level:{level}")),
+                    EVENTS_ONLY,
+                ))
+                .await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+        }
+        let events = hub.snapshot().await;
+        let error: serde_json::Value = serde_json::from_str(&events[1]).unwrap();
+        let body = timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body, serde_json::json!({"eventId": error["id"]}));
+        assert!(timeout(Duration::from_millis(100), rx.recv())
+            .await
+            .is_err());
+        receiver.abort();
     }
 
     #[tokio::test]
