@@ -27,6 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 csv = "1.4"
 tower = "0.4"
 hyper = "0.14"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 subtle = "2"
 
 [workspace]

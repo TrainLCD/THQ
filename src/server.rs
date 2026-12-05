@@ -61,7 +61,14 @@ struct AppState {
 /// # }
 /// ```
 pub async fn run_server(config: Config) -> anyhow::Result<()> {
-    let hub = Arc::new(TelemetryHub::new(config.ring_size));
+    let mut hub = TelemetryHub::new(config.ring_size);
+    if let Some(url) = std::env::var("THQ_ORCA_WEBHOOK_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    {
+        hub = hub.with_webhook(&url)?;
+    }
+    let hub = Arc::new(hub);
     let storage = Storage::connect(config.database_url.clone()).await?;
 
     let topology = match LineTopology::from_env_var("THQ_LINE_TOPOLOGY_PATH")? {
