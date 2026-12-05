@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "thq-staging",
+  "tail_consumers": [{ "service": "trainlcd-worker-alerts" }],
   "main": "index.js",
   "compatibility_date": "2026-11-01",
   "build": { "command": "./build.sh" },
