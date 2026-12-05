@@ -341,6 +341,27 @@ pub struct QueryRoot;
 
 #[Object]
 impl QueryRoot {
+    async fn imu_arrival_decisions(
+        &self,
+        ctx: &Context<'_>,
+        session_id: String,
+        from: Option<DateTime<Utc>>,
+        to: Option<DateTime<Utc>>,
+        limit: Option<i32>,
+    ) -> Result<Vec<crate::imu_arrival::ImuArrivalDecision>> {
+        if !ctx.data::<RequestAuth>()?.can_read_events {
+            return Err("unauthorized: observer token required".into());
+        }
+        Ok(crate::imu_arrival::history(
+            ctx.data::<Storage>()?,
+            session_id,
+            from,
+            to,
+            limit.unwrap_or(100).clamp(1, HARD_LIMIT),
+        )
+        .await?)
+    }
+
     /// Omit sessionIds for all rides, or supply only held-out evaluation rides.
     async fn stop_comparison_summary(
         &self,
@@ -937,6 +958,17 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    async fn send_imu_arrival_decision(
+        &self,
+        ctx: &Context<'_>,
+        input: crate::imu_arrival::ImuArrivalInput,
+    ) -> Result<crate::imu_arrival::ImuArrivalDecision> {
+        if !ctx.data::<RequestAuth>()?.can_send_events {
+            return Err("unauthorized: events token required".into());
+        }
+        Ok(input.store(ctx.data::<Storage>()?).await?)
+    }
+
     /// Acknowledges a finalized canary segment after its database write commits.
     async fn send_stop_comparison(
         &self,
@@ -2123,6 +2155,21 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         let v: serde_json::Value = serde_json::from_str(&snapshot[0]).unwrap();
         assert!(v["station_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn imu_decisions_require_storage() {
+        let schema = test_schema(Arc::new(TelemetryHub::new(10)));
+        for (query, auth) in [
+            (
+                r#"mutation { sendImuArrivalDecision(input:{eventId:"a",sessionId:"s",stopId:"stop",occurredAt:"2026-12-04T23:56:15Z",outcome:STOP_DETECTED}) {eventId} }"#,
+                EVENTS_ONLY,
+            ),
+            (r#"{imuArrivalDecisions(sessionId:"s"){eventId}}"#, OBSERVER),
+        ] {
+            let response = schema.execute(request(query, auth)).await;
+            assert_eq!(response.errors[0].message, "database is not configured");
+        }
     }
 
     #[tokio::test]

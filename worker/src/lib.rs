@@ -11,6 +11,8 @@ mod rows;
 #[path = "../../src/segment.rs"]
 mod segment;
 mod state;
+#[path = "../../src/imu_arrival.rs"]
+mod imu_arrival;
 #[path = "../../src/stop_comparison.rs"]
 mod stop_comparison;
 mod storage;
