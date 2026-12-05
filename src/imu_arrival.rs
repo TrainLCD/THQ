@@ -1,0 +1,172 @@
+use anyhow::ensure;
+use async_graphql::{Enum, InputObject, SimpleObject};
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    domain::{Channel, Platform},
+    storage::Storage,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
+pub enum ImuArrivalOutcome {
+    StopDetected,
+    BeforeArrivalWindow,
+    ArrivalHeld,
+    ArrivalApplied,
+    DistanceArrivalHeld,
+    DistanceArrivalApplied,
+}
+
+#[derive(InputObject, SimpleObject, Serialize, Deserialize)]
+#[graphql(
+    input_name = "ImuArrivalDecisionInput",
+    name = "ImuArrivalDecisionFields"
+)]
+pub struct ImuArrivalInput {
+    event_id: String,
+    session_id: String,
+    stop_id: String,
+    occurred_at: DateTime<Utc>,
+    outcome: ImuArrivalOutcome,
+    origin_station_id: Option<i32>,
+    target_station_id: Option<i32>,
+    eta_seconds: Option<f64>,
+    elapsed_seconds: Option<f64>,
+    fix_age_ms: Option<i64>,
+    fix_accuracy_meters: Option<f64>,
+    app_version: Option<String>,
+    platform: Option<Platform>,
+    channel: Option<Channel>,
+}
+
+#[derive(SimpleObject)]
+pub struct ImuArrivalDecision {
+    #[graphql(flatten)]
+    input: ImuArrivalInput,
+    recorded_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(sqlx::FromRow))]
+struct Row {
+    payload: String,
+    recorded_at: String,
+}
+
+impl Row {
+    fn decode(self) -> anyhow::Result<ImuArrivalDecision> {
+        Ok(ImuArrivalDecision {
+            input: serde_json::from_str(&self.payload)?,
+            recorded_at: self.recorded_at.parse()?,
+        })
+    }
+}
+
+// Fixed precision keeps text ordering chronological on both stores.
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+
+impl ImuArrivalInput {
+    pub async fn store(self, storage: &Storage) -> anyhow::Result<ImuArrivalDecision> {
+        for id in [&self.event_id, &self.stop_id, &self.session_id] {
+            ensure!(!id.trim().is_empty(), "empty identifier");
+        }
+        ensure!(
+            [
+                self.eta_seconds,
+                self.elapsed_seconds,
+                self.fix_accuracy_meters
+            ]
+            .into_iter()
+            .flatten()
+            .all(|n| n.is_finite() && n >= 0.0)
+                && self.fix_age_ms.is_none_or(|n| n >= 0)
+                && [self.origin_station_id, self.target_station_id]
+                    .into_iter()
+                    .flatten()
+                    .all(|n| n >= 0),
+            "negative or nonfinite value"
+        );
+
+        let occurred = timestamp(self.occurred_at);
+        let recorded = timestamp(Utc::now());
+        let payload = serde_json::to_string(&self)?;
+        const INSERT: &str =
+            "INSERT INTO imu_arrival_decisions(session_id,event_id,occurred_at,recorded_at,payload)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT(session_id,event_id) DO NOTHING";
+        const SELECT: &str = "SELECT payload,recorded_at FROM imu_arrival_decisions WHERE session_id=$1 AND event_id=$2";
+        #[cfg(not(target_arch = "wasm32"))]
+        let row = {
+            let pool = storage.pool()?;
+            sqlx::query(INSERT)
+                .bind(&self.session_id)
+                .bind(&self.event_id)
+                .bind(occurred)
+                .bind(recorded)
+                .bind(payload)
+                .execute(pool)
+                .await?;
+            sqlx::query_as::<_, Row>(SELECT)
+                .bind(self.session_id)
+                .bind(self.event_id)
+                .fetch_one(pool)
+                .await?
+        };
+        #[cfg(target_arch = "wasm32")]
+        let row = {
+            storage
+                .rows::<serde_json::Value>(
+                    INSERT,
+                    serde_json::json!([
+                        self.session_id,
+                        self.event_id,
+                        occurred,
+                        recorded,
+                        payload
+                    ]),
+                )
+                .await?;
+            storage
+                .rows::<Row>(SELECT, serde_json::json!([self.session_id, self.event_id]))
+                .await?
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("missing decision"))?
+        };
+        row.decode()
+    }
+}
+
+pub async fn history(
+    storage: &Storage,
+    session: String,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    limit: i32,
+) -> anyhow::Result<Vec<ImuArrivalDecision>> {
+    ensure!(!session.trim().is_empty(), "empty sessionId");
+    ensure!(
+        from.zip(to).is_none_or(|(a, b)| a < b),
+        "invalid time range"
+    );
+    let from = from.map(timestamp);
+    let to = to.map(timestamp);
+    const SQL: &str = "SELECT payload,recorded_at FROM imu_arrival_decisions WHERE session_id=$1
+        AND (CAST($2 AS TEXT) IS NULL OR occurred_at >= $2)
+        AND (CAST($3 AS TEXT) IS NULL OR occurred_at < $3)
+        ORDER BY occurred_at DESC,event_id DESC LIMIT $4";
+    #[cfg(not(target_arch = "wasm32"))]
+    let rows = sqlx::query_as::<_, Row>(SQL)
+        .bind(session)
+        .bind(from)
+        .bind(to)
+        .bind(limit)
+        .fetch_all(storage.pool()?)
+        .await?;
+    #[cfg(target_arch = "wasm32")]
+    let rows = storage
+        .rows::<Row>(SQL, serde_json::json!([session, from, to, limit]))
+        .await?;
+    rows.into_iter().map(Row::decode).collect()
+}

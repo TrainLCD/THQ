@@ -6,6 +6,7 @@ mod graphql;
 mod segment;
 mod server;
 mod state;
+mod imu_arrival;
 mod stop_comparison;
 mod storage;
 

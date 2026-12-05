@@ -535,3 +535,12 @@ observer bearer token で乗車を指定して集計する。`sessionIds` を省
 ### AIで乗車症状を調べる
 
 このリポジトリを開いた Codex に「さっきのカナリアで停車後も駅名が変わらなかった」のように伝えると、[調査手順](AGENTS.md)に沿って THQ の履歴を照合できる。開発環境に既存の GraphQL エンドポイントを `THQ_GRAPHQL_URL`、観測用トークンを `THQ_OBSERVER_AUTH_TOKEN` として設定する。Python 3.8 以降で動作する。テレメトリ未送信の乗車や DO だけにある内部状態は対象外。
+
+### IMU arrival decisions
+
+Clients submit individual stop detections and arrival outcomes with
+`sendImuArrivalDecision(input: ImuArrivalDecisionInput!)` using an events or
+telemetry token. A retry with the same session and event ID returns the first
+saved decision. An observer can query `imuArrivalDecisions` by session ID and group results
+by `stopId`. The optional `from` (inclusive) and `to` (exclusive) filters use
+the device's UTC `occurredAt`. The separate `recordedAt` field gives the server time.

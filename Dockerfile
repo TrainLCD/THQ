@@ -9,6 +9,7 @@ RUN mkdir -p src && echo "fn main() {}" > src/main.rs && cargo fetch && rm -rf s
 
 # Build actual binary
 COPY src ./src
+COPY worker/migrations ./worker/migrations
 RUN cargo build --release
 
 FROM debian:trixie-slim AS runtime

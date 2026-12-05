@@ -1,3 +1,4 @@
+import { checkImuDecisions } from "./imu-arrival.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -77,6 +78,9 @@ test(
       assert.equal(res.status, 200, body);
       return JSON.parse(body);
     };
+    await checkImuDecisions(gql);
+    if (process.env.THQ_REFERENCE_URL)
+      await checkImuDecisions((query, token) => gql(query, token, true));
     const malformed = await mf.dispatchFetch("http://local/graphql", {
       method: "POST",
       body: "{",
