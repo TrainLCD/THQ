@@ -39,6 +39,12 @@ def instant(value):
     return dt
 
 
+def timeline_ms(row):
+    if row["stream"] == "imuArrivalDecisions":
+        return instant(row["timestamp"]).timestamp() * 1000
+    return row["timestamp"]
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--from", dest="start", type=instant)
@@ -51,6 +57,7 @@ def main():
     evidence = modes.add_parser("evidence")
     evidence.add_argument("session_id")
     evidence.add_argument("--stop-comparison", action="store_true")
+    evidence.add_argument("--imu-arrivals", action="store_true")
     args = cli.parse_args()
     end = args.end or datetime.now(timezone.utc)
     start = args.start or end - timedelta(minutes=15)
@@ -74,10 +81,20 @@ def main():
                             coords { latitude longitude accuracy speed } }
       logEvents(PARAMS) { id timestamp type level message }
       interactionEvents(PARAMS) { id timestamp eventName properties }
-    }""".replace("PARAMS", params)
+    """
+    if args.imu_arrivals:
+        query += """imuArrivalDecisions(PARAMS) {
+          sessionId eventId stopId timestamp: occurredAt recordedAt platform channel appVersion outcome holdReason
+          fixSpeedMps fixAgeMs fixAccuracyMeters originStationId targetStationId
+          etaSeconds elapsedSeconds
+          evidence { sensorMs phase magneticGuidance observation {
+            baseline magnetic guardedRestart stopProbability magneticObserved magneticSd vetoEvidence guardedMagneticVeto
+          } }
+        }"""
+    query = (query + "}").replace("PARAMS", params)
     streams = graphql(query, {"id": args.session_id, **window})
     timeline = sorted((dict(stream=name, **row) for name, rows in streams.items()
-                       for row in rows[:120]), key=lambda row: row["timestamp"])
+                       for row in rows[:120]), key=timeline_ms)
     result = dict(window=window, sessionId=args.session_id, timeline=timeline,
                   truncatedStreams=[name for name, rows in streams.items() if len(rows) > 120])
     if args.stop_comparison:

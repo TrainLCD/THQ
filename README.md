@@ -579,3 +579,29 @@ telemetry token. A retry with the same session and event ID returns the first
 saved decision. An observer can query `imuArrivalDecisions` by session ID and group results
 by `stopId`. The optional `from` (inclusive) and `to` (exclusive) filters use
 the device's UTC `occurredAt`. The separate `recordedAt` field gives the server time.
+
+For IMU arrival candidates, `holdReason` is the first guard that held the
+candidate and `fixSpeedMps` is the effective location speed checked by the
+client in metres per second. Zero is a measured speed. An unavailable
+effective speed or a payload without the field returns null. Older events do not identify a guard.
+These fields do not describe the separate handling of regular GPS updates.
+
+Use `scripts/investigate-ride.py --from START --to END evidence SESSION --imu-arrivals`
+with an observer token to include these events in the ride timeline. The
+timeline timestamp for a decision is its device-side `occurredAt`.
+
+On supporting builds, `RUNNING` and `WAITING` identify transitions, while
+`GAP_RESET` identifies an actual classifier reset. Optional `evidence`
+contains the sensor clock (ms), phase, magnetic setting, and a nullable
+same-sample observation. Baseline and magnetic phases are comparison arms.
+The guarded-restart phase drives guidance. On distance arrival events the
+classifier observation is concurrent evidence. A null observation means no
+classifier result at that instant. `magneticObserved` denotes a usable
+field window. `vetoEvidence` is null when the field is missing, and
+`guardedMagneticVeto` is true for a magnetic veto, false for passage through
+that check, and null when the selected classifier did not consult the check.
+On consenting canary rides, `magneticSd` is the standard deviation of
+field strength (µT) calculated for that observation, including vetoed
+observations. Zero denotes no variation. Missing windows and old records
+have null. Use `appVersion` to find the client build's `FIELD_CUTOFF` in
+`src/lib/imuStopTrial.ts`. Sample waveforms are not submitted.

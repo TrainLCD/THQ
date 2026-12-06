@@ -10,12 +10,53 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
 pub enum ImuArrivalOutcome {
+    Running,
+    Waiting,
+    GapReset,
     StopDetected,
     BeforeArrivalWindow,
     ArrivalHeld,
     ArrivalApplied,
     DistanceArrivalHeld,
     DistanceArrivalApplied,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
+pub enum ImuArrivalHoldReason {
+    Moving,
+    AutoMode,
+    RouteChanged,
+    ManualCorrection,
+    FreshLocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
+pub enum ImuPhase {
+    Waiting,
+    Running,
+    Stop,
+}
+
+#[derive(InputObject, SimpleObject, Serialize, Deserialize)]
+#[graphql(input_name = "ImuClassifierObservationInput")]
+pub struct ImuClassifierObservation {
+    baseline: ImuPhase,
+    magnetic: ImuPhase,
+    guarded_restart: ImuPhase,
+    stop_probability: Option<f64>,
+    magnetic_observed: bool,
+    magnetic_sd: Option<f64>,
+    veto_evidence: Option<bool>,
+    guarded_magnetic_veto: Option<bool>,
+}
+
+#[derive(InputObject, SimpleObject, Serialize, Deserialize)]
+#[graphql(input_name = "ImuDecisionEvidenceInput")]
+pub struct ImuDecisionEvidence {
+    sensor_ms: f64,
+    phase: ImuPhase,
+    magnetic_guidance: bool,
+    observation: Option<ImuClassifierObservation>,
 }
 
 #[derive(InputObject, SimpleObject, Serialize, Deserialize)]
@@ -29,6 +70,9 @@ pub struct ImuArrivalInput {
     stop_id: String,
     occurred_at: DateTime<Utc>,
     outcome: ImuArrivalOutcome,
+    evidence: Option<ImuDecisionEvidence>,
+    hold_reason: Option<ImuArrivalHoldReason>,
+    fix_speed_mps: Option<f64>,
     origin_station_id: Option<i32>,
     target_station_id: Option<i32>,
     eta_seconds: Option<f64>,
@@ -77,6 +121,11 @@ impl ImuArrivalInput {
             [
                 self.eta_seconds,
                 self.elapsed_seconds,
+                self.fix_speed_mps,
+                self.evidence
+                    .as_ref()
+                    .and_then(|e| e.observation.as_ref())
+                    .and_then(|o| o.magnetic_sd),
                 self.fix_accuracy_meters
             ]
             .into_iter()
@@ -89,6 +138,20 @@ impl ImuArrivalInput {
                     .all(|n| n >= 0),
             "negative or nonfinite value"
         );
+
+        if let Some(evidence) = &self.evidence {
+            ensure!(
+                evidence.sensor_ms.is_finite() && evidence.sensor_ms >= 0.0,
+                "negative or nonfinite value"
+            );
+            if let Some(p) = evidence
+                .observation
+                .as_ref()
+                .and_then(|o| o.stop_probability)
+            {
+                ensure!((0.0..=1.0).contains(&p), "invalid stop probability");
+            }
+        }
 
         let occurred = timestamp(self.occurred_at);
         let recorded = timestamp(Utc::now());
@@ -169,4 +232,21 @@ pub async fn history(
         .rows::<Row>(SQL, serde_json::json!([session, from, to, limit]))
         .await?;
     rows.into_iter().map(Row::decode).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_payload_saved_before_hold_diagnostics() {
+        let row = Row {
+            payload: r#"{"event_id":"a","session_id":"s","stop_id":"x","occurred_at":"2026-01-01T00:00:00Z","outcome":"ArrivalHeld"}"#.into(),
+            recorded_at: "2026-01-01T00:00:01Z".into(),
+        };
+        let saved = row.decode().unwrap();
+        assert_eq!(saved.input.outcome, ImuArrivalOutcome::ArrivalHeld);
+        assert_eq!(saved.input.hold_reason, None);
+        assert_eq!(saved.input.fix_speed_mps, None);
+    }
 }
