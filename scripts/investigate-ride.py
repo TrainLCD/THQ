@@ -88,7 +88,7 @@ def main():
           fixSpeedMps fixAgeMs fixAccuracyMeters originStationId targetStationId
           etaSeconds elapsedSeconds
           evidence { sensorMs phase magneticGuidance observation {
-            baseline magnetic guardedRestart stopProbability magneticObserved vetoEvidence guardedMagneticVeto
+            baseline magnetic guardedRestart stopProbability magneticObserved magneticSd vetoEvidence guardedMagneticVeto
           } }
         }"""
     query = (query + "}").replace("PARAMS", params)

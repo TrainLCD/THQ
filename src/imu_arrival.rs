@@ -45,6 +45,7 @@ pub struct ImuClassifierObservation {
     guarded_restart: ImuPhase,
     stop_probability: Option<f64>,
     magnetic_observed: bool,
+    magnetic_sd: Option<f64>,
     veto_evidence: Option<bool>,
     guarded_magnetic_veto: Option<bool>,
 }
@@ -121,6 +122,10 @@ impl ImuArrivalInput {
                 self.eta_seconds,
                 self.elapsed_seconds,
                 self.fix_speed_mps,
+                self.evidence
+                    .as_ref()
+                    .and_then(|e| e.observation.as_ref())
+                    .and_then(|o| o.magnetic_sd),
                 self.fix_accuracy_meters
             ]
             .into_iter()

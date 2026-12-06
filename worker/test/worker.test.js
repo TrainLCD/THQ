@@ -240,7 +240,7 @@ test(
     const imuHistory = timeline.filter(
       (row) => row.stream === "imuArrivalDecisions"
     );
-    assert.equal(imuHistory.length, 10);
+    assert.equal(imuHistory.length, 13);
     assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
     assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
     assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);

@@ -600,5 +600,8 @@ classifier result at that instant. `magneticObserved` denotes a usable
 field window. `vetoEvidence` is null when the field is missing, and
 `guardedMagneticVeto` is true for a magnetic veto, false for passage through
 that check, and null when the selected classifier did not consult the check.
-The numeric field variation stays on the device, so this stream cannot
-recompute a different magnetic cutoff.
+On consenting canary rides, `magneticSd` is the standard deviation of
+field strength (µT) calculated for that observation, including vetoed
+observations. Zero denotes no variation. Missing windows and old records
+have null. Use `appVersion` to find the client build's `FIELD_CUTOFF` in
+`src/lib/imuStopTrial.ts`. Sample waveforms are not submitted.
