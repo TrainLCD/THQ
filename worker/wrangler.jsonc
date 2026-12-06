@@ -8,6 +8,7 @@
   "d1_databases": [
     {
       "binding": "DB",
+      "database_id": "03a3a30e-97de-4341-8e1c-6068b0c7f392",
       "database_name": "thq-staging",
       "migrations_dir": "migrations",
     },

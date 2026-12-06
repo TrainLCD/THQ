@@ -19,17 +19,17 @@ Set `THQ_EVENTS_AUTH_TOKEN`, `THQ_TELEMETRY_AUTH_TOKEN` and `THQ_OBSERVER_AUTH_T
 
 ## Staging deployment
 
-1. In `worker/`, authenticate Wrangler to the intended account. Create the staging database with `npx wrangler d1 create thq-staging` or select the existing staging database.
-2. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set `database_id` on the `DB` binding to the returned UUID. The checked-in config targets the staging Worker.
-3. Prepare a private JSON file containing only the three THQ token names and their staging values. Run the following, substituting its absolute path.
+The GitHub Actions test workflow deploys the tested commit to `thq-staging` on
+pushes to `main`, including PR merges. It applies pending staging D1 migrations,
+deploys the Worker with its existing variables and secrets, and checks `/healthz`.
+Pull requests run tests only.
 
-```sh
-npx wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc
-npx wrangler deploy --config wrangler.local.jsonc --secrets-file /path/to/staging-secrets.json
-```
+Configure the repository Actions secret `CLOUDFLARE_API_TOKEN` with access to
+deploy Workers scripts and apply D1 migrations in the staging account. Worker
+runtime secrets, including the THQ tokens and optional Orca webhook URL, are
+managed on the Worker.
 
-4. Apply all pending D1 migrations on upgrades as well. Migration `0002_stop_comparisons.sql` enables `sendStopComparison` and `stopComparisonSummary` for canary rides.
-5. Use synthetic ride data first. Check `/healthz`, connect to `/ws` with the observer subprotocol, send a subscribe frame and submit a log and location via GraphQL. Verify both live delivery and observer history. Verify the events token cannot submit a location or query history. A successful health check alone does not exercise D1.
+Use synthetic ride data first. Check `/healthz`, connect to `/ws` with the observer subprotocol, send a subscribe frame and submit a log and location via GraphQL. Verify both live delivery and observer history. Verify the events token cannot submit a location or query history. A successful health check alone does not exercise D1.
 
 ## Cutover and rollback
 
