@@ -13,6 +13,10 @@ jobs:
     name: cargo test
     runs-on: ubuntu-latest
 
+    concurrency:
+      group: thq-ci-${{ github.ref }}
+      cancel-in-progress: false
+
     services:
       postgres:
         image: postgres:18
@@ -71,3 +75,21 @@ jobs:
           cd worker
           npm ci
           npm test
+
+      - name: Deploy tested main to staging
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 38d776d9385fbdbad95832d383b63e7b
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded commit $GITHUB_SHA"
+            exit 0
+          fi
+          : "${CLOUDFLARE_API_TOKEN:?Set the staging deployment token in GitHub Actions secrets}"
+          npx --no-install wrangler d1 migrations apply DB --remote
+          npx --no-install wrangler deploy --keep-vars --message "main $GITHUB_SHA"
+          curl --fail --silent --show-error --retry 3 https://thq-staging.catwalk8205.workers.dev/healthz
