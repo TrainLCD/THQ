@@ -42,6 +42,7 @@ test(
       bindings: {
         THQ_OBSERVER_AUTH_TOKEN: "observer",
         THQ_EVENTS_AUTH_TOKEN: "events",
+        THQ_ORCA_RIDE_ALERTS: "true",
         THQ_ORCA_WEBHOOK_URL: `http://127.0.0.1:${receiver.address().port}/hook`,
         THQ_TELEMETRY_AUTH_TOKEN: "telemetry",
       },
@@ -197,5 +198,26 @@ test(
     const history = await gql(`{logEvents(sessionId:"${hookRide}", level:error){id}}`, "observer");
     assert.equal(history.data.logEvents.length, 1);
     assert.deepEqual(deliveries, [{ method: "POST", body: { eventId: history.data.logEvents[0].id } }]);
+    const missing = (ts) => location(ts, 100201, 10).replace("speed:90", "speed:-1");
+    for (const [query, token, kind, table, timestamp] of [
+      [hookLog.replace("level:info", "level:warn"), "events", null],
+      [hookLog.replace("level:info", "level:warn").replace("alive", "[useTTS] Already playing, queuing text as pending"), "events", "tts_queued", "logEvents"],
+      [hookLog.replace("level:info", "level:warn").replace("alive", "[ttsAudioPlayer] playback stalled, aborting: private-uri"), "events", "tts_stalled", "logEvents"],
+      [missing(time + 80000), "telemetry", "speed_missing", "locations", time + 80000],
+      [missing(time + 81000), "telemetry", null],
+      [location(time + 82000, 100201, 10).replace("speed:90", "speed:0"), "telemetry", null],
+      [missing(time + 83000), "telemetry", "speed_missing", "locations", time + 83000],
+    ]) {
+      const delivery = kind && once(receiver, "delivery", { signal: AbortSignal.timeout(5000) });
+      assert.equal((await gql(query, token)).errors, undefined);
+      if (delivery) {
+        await delivery;
+        const locations = table === "locations";
+        const rows = await gql(`{${table}(sessionId:"${locations ? ride : hookRide}") {id ${locations ? "timestamp" : "message"}}}`, "observer");
+        const row = rows.data[table].find(row => locations ? Number(row.timestamp) === timestamp : query.includes(JSON.stringify(row.message)));
+        assert.deepEqual(deliveries.at(-1).body, {eventId: row.id, kind});
+      }
+    }
+    assert.equal(deliveries.length, 5);
   },
 );

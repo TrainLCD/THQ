@@ -27,7 +27,9 @@ export class TelemetryHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.api = new Api(new TelemetryBindings(ctx, env.DB, env.THQ_ORCA_WEBHOOK_URL));
+    const bindings = new TelemetryBindings(ctx, env.DB, env.THQ_ORCA_WEBHOOK_URL);
+    const rideAlerts = Boolean(bindings.webhookUrl) && env.THQ_ORCA_RIDE_ALERTS === "true";
+    this.api = new Api(bindings, rideAlerts);
   }
 
   async fetch(request) {
@@ -163,17 +165,17 @@ class TelemetryBindings {
     );
   }
 
-  notify_error(eventId) {
+  notify(eventId, kind) {
     if (!this.webhookUrl) return;
-    this.ctx.waitUntil(this.postWebhook(eventId));
+    this.ctx.waitUntil(this.postWebhook(eventId, kind));
   }
 
-  async postWebhook(eventId) {
+  async postWebhook(eventId, kind) {
     try {
       const response = await fetch(this.webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId }),
+        body: JSON.stringify(kind === "error" ? { eventId } : { eventId, kind }),
         redirect: "manual",
         signal: AbortSignal.timeout(5000),
       });

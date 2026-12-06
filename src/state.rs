@@ -11,6 +11,7 @@ pub struct TelemetryHub {
     subscribers: Arc<RwLock<HashMap<Uuid, ClientTx>>>,
     buffer: Arc<RwLock<VecDeque<String>>>,
     capacity: usize,
+    pub ride_alerts: bool,
     webhook: Option<(reqwest::Client, reqwest::Url)>,
 }
 
@@ -20,6 +21,7 @@ impl TelemetryHub {
             subscribers: Arc::new(RwLock::new(HashMap::new())),
             buffer: Arc::new(RwLock::new(VecDeque::with_capacity(capacity))),
             capacity,
+            ride_alerts: false,
             webhook: None,
         }
     }
@@ -40,11 +42,13 @@ impl TelemetryHub {
         Ok(self)
     }
 
-    pub fn notify_error(&self, event_id: &str) {
+    pub fn notify(&self, event_id: &str, kind: &str) {
         if let Some((client, url)) = &self.webhook {
-            let request = client
-                .post(url.clone())
-                .json(&serde_json::json!({ "eventId": event_id }));
+            let mut body = serde_json::json!({ "eventId": event_id });
+            if kind != "error" {
+                body["kind"] = kind.into();
+            }
+            let request = client.post(url.clone()).json(&body);
             let event_id = event_id.to_owned();
             tokio::spawn(async move {
                 match request.send().await {

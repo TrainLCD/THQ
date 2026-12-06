@@ -67,6 +67,7 @@ pub async fn run_server(config: Config) -> anyhow::Result<()> {
         .filter(|url| !url.trim().is_empty())
     {
         hub = hub.with_webhook(&url)?;
+        hub.ride_alerts = std::env::var("THQ_ORCA_RIDE_ALERTS").as_deref() == Ok("true");
     }
     let hub = Arc::new(hub);
     let storage = Storage::connect(config.database_url.clone()).await?;
