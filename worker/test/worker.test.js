@@ -93,24 +93,6 @@ test(
       return JSON.parse(body);
     };
     const imuSession = await checkImuDecisions(gql);
-    const { stdout } = await promisify(execFile)("python3", [
-      "../scripts/investigate-ride.py",
-      "--from", "2026-12-04T23:56:00Z", "--to", "2026-12-05T00:01:00Z",
-      "evidence", imuSession, "--imu-arrivals",
-    ], {
-      env: {
-        ...process.env,
-        THQ_OBSERVER_AUTH_TOKEN: options.bindings.THQ_OBSERVER_AUTH_TOKEN,
-        THQ_GRAPHQL_URL: new URL("/graphql", await mf.ready).href,
-      },
-    });
-    const imuHistory = JSON.parse(stdout).timeline.filter(
-      (row) => row.stream === "imuArrivalDecisions"
-    );
-    assert.equal(imuHistory.length, 7);
-    assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
-    assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
-    assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);
     if (process.env.THQ_REFERENCE_URL)
       await checkImuDecisions((query, token) => gql(query, token, true));
     const malformed = await mf.dispatchFetch("http://local/graphql", {
@@ -237,5 +219,30 @@ test(
       }
     }
     assert.equal(deliveries.length, 5);
+    const locationTime = Date.parse("2026-12-04T23:56:30Z");
+    const loc = await gql(`mutation {sendLocation(input: {sessionId:"${imuSession}",device:"test",state:arrived,
+      stationId:123,lineId:1002,coords:{latitude:35,longitude:139},timestamp:${locationTime}}){sessionId}}`, "telemetry");
+    assert.equal(loc.errors, undefined, JSON.stringify(loc));
+    const { stdout } = await promisify(execFile)("python3", [
+      "../scripts/investigate-ride.py",
+      "--from", "2026-12-04T23:56:00Z", "--to", "2026-12-05T00:01:00Z",
+      "evidence", imuSession, "--imu-arrivals",
+    ], {
+      env: {
+        ...process.env,
+        THQ_OBSERVER_AUTH_TOKEN: options.bindings.THQ_OBSERVER_AUTH_TOKEN,
+        THQ_GRAPHQL_URL: new URL("/graphql", await mf.ready).href,
+      },
+    });
+    const timeline = JSON.parse(stdout).timeline;
+    const locIndex = timeline.findIndex((row) => row.stream === "locations");
+    assert.ok(locIndex > 0 && locIndex < timeline.length - 1);
+    const imuHistory = timeline.filter(
+      (row) => row.stream === "imuArrivalDecisions"
+    );
+    assert.equal(imuHistory.length, 10);
+    assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
+    assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
+    assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);
   },
 );

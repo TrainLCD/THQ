@@ -4,7 +4,7 @@ export async function checkImuDecisions(gql) {
   const ride = crypto.randomUUID();
   const time = "2026-12-04T23:56:15Z";
   const fields =
-    "sessionId eventId stopId occurredAt recordedAt outcome targetStationId etaSeconds elapsedSeconds fixAccuracyMeters holdReason fixSpeedMps";
+    "sessionId eventId stopId occurredAt recordedAt outcome targetStationId etaSeconds elapsedSeconds fixAccuracyMeters holdReason fixSpeedMps evidence {sensorMs phase magneticGuidance observation {baseline magnetic guardedRestart stopProbability magneticObserved vetoEvidence guardedMagneticVeto}}";
   const write = (id, outcome, at = time, extra = "") =>
     `mutation { sendImuArrivalDecision(input: {sessionId:"${ride}", eventId:"${id}", stopId:"nerima", occurredAt:"${at}", outcome:${outcome}, targetStationId:9930135, etaSeconds:78.3, elapsedSeconds:18.6 ${extra}}) { ${fields} } }`;
   const read = (session, filter = "") =>
@@ -72,5 +72,13 @@ export async function checkImuDecisions(gql) {
     write("bad-speed", "ARRIVAL_HELD", time, "fixSpeedMps:-1"), "events"
   );
   assert.ok(invalid.errors);
+  for (const [id, outcome, phase] of [
+    ["start", "RUNNING", "RUNNING"], ["wait", "WAITING", "WAITING"], ["gap", "GAP_RESET", "WAITING"],
+  ]) {
+    const extra = `evidence:{sensorMs:0,phase:${phase},magneticGuidance:true}`;
+    assert.equal((await gql(write(id, outcome, time, extra), "telemetry")).errors, undefined);
+    const row = (await rows(ride)).find((r) => r.eventId === id);
+    assert.deepEqual(row.evidence, {sensorMs: 0, phase, magneticGuidance: true, observation:null});
+  }
   return ride;
 }

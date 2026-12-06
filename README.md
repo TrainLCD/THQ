@@ -589,3 +589,16 @@ These fields do not describe the separate handling of regular GPS updates.
 Use `scripts/investigate-ride.py --from START --to END evidence SESSION --imu-arrivals`
 with an observer token to include these events in the ride timeline. The
 timeline timestamp for a decision is its device-side `occurredAt`.
+
+On supporting builds, `RUNNING` and `WAITING` identify transitions, while
+`GAP_RESET` identifies an actual classifier reset. Optional `evidence`
+contains the sensor clock (ms), phase, magnetic setting, and a nullable
+same-sample observation. Baseline and magnetic phases are comparison arms.
+The guarded-restart phase drives guidance. On distance arrival events the
+classifier observation is concurrent evidence. A null observation means no
+classifier result at that instant. `magneticObserved` denotes a usable
+field window. `vetoEvidence` is null when the field is missing, and
+`guardedMagneticVeto` is true for a magnetic veto, false for passage through
+that check, and null when the selected classifier did not consult the check.
+The numeric field variation stays on the device, so this stream cannot
+recompute a different magnetic cutoff.
