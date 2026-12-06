@@ -240,7 +240,10 @@ test(
     const imuHistory = timeline.filter(
       (row) => row.stream === "imuArrivalDecisions"
     );
-    assert.equal(imuHistory.length, 13);
+    assert.equal(imuHistory.length, 16);
+    assert.equal(imuHistory.find(row => row.eventId === "pressure-variable").evidence.barometer.pressureHpa, 1001.25);
+    assert.equal(imuHistory.find(row => row.eventId === "pressure-stable").evidence.barometer.status, "STABLE");
+    assert.equal(imuHistory.find(row => row.eventId === "no-pressure").evidence.barometer.pressureHpa, null);
     assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
     assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
     assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);

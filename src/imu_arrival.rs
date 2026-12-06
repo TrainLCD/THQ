@@ -50,12 +50,31 @@ pub struct ImuClassifierObservation {
     guarded_magnetic_veto: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
+pub enum BarometerStatus {
+    Missing,
+    Warming,
+    Stale,
+    Variable,
+    Stable,
+}
+
+#[derive(InputObject, SimpleObject, Serialize, Deserialize)]
+#[graphql(input_name = "ImuBarometerEvidenceInput")]
+pub struct ImuBarometerEvidence {
+    status: BarometerStatus,
+    sample_sensor_ms: Option<f64>,
+    pressure_hpa: Option<f64>,
+    range_hpa: Option<f64>,
+}
+
 #[derive(InputObject, SimpleObject, Serialize, Deserialize)]
 #[graphql(input_name = "ImuDecisionEvidenceInput")]
 pub struct ImuDecisionEvidence {
     sensor_ms: f64,
     phase: ImuPhase,
     magnetic_guidance: bool,
+    barometer: Option<ImuBarometerEvidence>,
     observation: Option<ImuClassifierObservation>,
 }
 
@@ -144,6 +163,23 @@ impl ImuArrivalInput {
                 evidence.sensor_ms.is_finite() && evidence.sensor_ms >= 0.0,
                 "negative or nonfinite value"
             );
+            if let Some(b) = &evidence.barometer {
+                let observed = !matches!(b.status, BarometerStatus::Missing);
+                ensure!(
+                    b.sample_sensor_ms.is_some() == observed
+                        && b.pressure_hpa.is_some() == observed
+                        && b.sample_sensor_ms
+                            .is_none_or(|t| t.is_finite() && t >= 0.0 && t <= evidence.sensor_ms)
+                        && b.pressure_hpa.is_none_or(|p| p.is_finite() && p > 0.0)
+                        && b.range_hpa.is_none_or(|r| r.is_finite() && r >= 0.0)
+                        && (!matches!(
+                            b.status,
+                            BarometerStatus::Stable | BarometerStatus::Variable
+                        ) || b.range_hpa.is_some())
+                        && (observed || b.range_hpa.is_none()),
+                    "invalid barometer evidence"
+                );
+            }
             if let Some(p) = evidence
                 .observation
                 .as_ref()

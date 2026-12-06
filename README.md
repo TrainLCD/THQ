@@ -605,3 +605,11 @@ field strength (µT) calculated for that observation, including vetoed
 observations. Zero denotes no variation. Missing windows and old records
 have null. Use `appVersion` to find the client build's `FIELD_CUTOFF` in
 `src/lib/imuStopTrial.ts`. Sample waveforms are not submitted.
+
+An IMU decision can carry an optional `evidence.barometer` object. Read its
+`sampleSensorMs` on the same monotonic millisecond clock as `evidence.sensorMs`.
+`pressureHpa` is the measured pressure and `rangeHpa` is the trailing pressure
+range. `STABLE` and `VARIABLE` describe pressure variation. `WARMING` means
+the window is incomplete, `STALE` means the last sample has expired, and
+`MISSING` has no measured sample. Older events can omit the entire object.
+Use the decision outcome and hold reason to trace the arrival.

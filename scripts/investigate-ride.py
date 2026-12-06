@@ -87,7 +87,7 @@ def main():
           sessionId eventId stopId timestamp: occurredAt recordedAt platform channel appVersion outcome holdReason
           fixSpeedMps fixAgeMs fixAccuracyMeters originStationId targetStationId
           etaSeconds elapsedSeconds
-          evidence { sensorMs phase magneticGuidance observation {
+          evidence { sensorMs phase magneticGuidance barometer {status sampleSensorMs pressureHpa rangeHpa} observation {
             baseline magnetic guardedRestart stopProbability magneticObserved magneticSd vetoEvidence guardedMagneticVeto
           } }
         }"""
