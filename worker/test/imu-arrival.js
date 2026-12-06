@@ -99,5 +99,18 @@ export async function checkImuDecisions(gql) {
     assert.equal(row.holdReason, reason);
     assert.deepEqual(row.evidence.barometer, {status, sampleSensorMs:sample, pressureHpa:pressure, rangeHpa:range});
   }
+  const invalidPressure = [
+    ["future-sample", "status:STALE sampleSensorMs:2501 pressureHpa:1001"],
+    ["missing-with-value", "status:MISSING pressureHpa:1001"],
+    ["stable-without-range", "status:STABLE sampleSensorMs:2500 pressureHpa:1001"],
+    ["negative-range", "status:VARIABLE sampleSensorMs:2400 pressureHpa:1001 rangeHpa:-1"],
+  ];
+  for (const [id, barometer] of invalidPressure) {
+    const extra = `evidence:{sensorMs:2500 phase:STOP magneticGuidance:false barometer:{${barometer}}}`;
+    const response = await gql(write(id, "STOP_DETECTED", time, extra), "telemetry");
+    assert.ok(response.errors?.length, id);
+  }
+  const savedIds = new Set((await rows(ride)).map(row => row.eventId));
+  for (const [id] of invalidPressure) assert.equal(savedIds.has(id), false, id);
   return ride;
 }
