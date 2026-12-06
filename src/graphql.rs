@@ -1330,17 +1330,17 @@ impl MutationRoot {
         let loc = segmenter.persist_durable(loc, storage).await?;
 
         let serialized = serde_json::to_string(&OutgoingMessage::LocationUpdate(loc.clone()))?;
+        let starts_speed_gap = hub.ride_alerts
+            && ctx
+                .data::<MissingSpeedSessions>()?
+                .starts_gap(&loc.session_id, loc.coords.speed.is_none());
         #[cfg(target_arch = "wasm32")]
         hub.publish(&serialized);
         #[cfg(not(target_arch = "wasm32"))]
         hub.deliver(serialized, storage.store_location(&loc))
             .await?;
 
-        if hub.ride_alerts
-            && ctx
-                .data::<MissingSpeedSessions>()?
-                .starts_gap(&loc.session_id, loc.coords.speed.is_none())
-        {
+        if starts_speed_gap {
             hub.notify(&loc.id, "speed_missing");
         }
 
