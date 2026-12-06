@@ -27,7 +27,9 @@ export class TelemetryHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.api = new Api(new TelemetryBindings(ctx, env.DB));
+    const bindings = new TelemetryBindings(ctx, env.DB, env.THQ_ORCA_WEBHOOK_URL);
+    const rideAlerts = Boolean(bindings.webhookUrl) && env.THQ_ORCA_RIDE_ALERTS === "true";
+    this.api = new Api(bindings, rideAlerts);
   }
 
   async fetch(request) {
@@ -115,7 +117,8 @@ export class TelemetryHub extends DurableObject {
 
 // Pass only the I/O adapter to Wasm so it never retains its owning Api.
 class TelemetryBindings {
-  constructor(ctx, db) {
+  constructor(ctx, db, webhookUrl) {
+    this.webhookUrl = webhookUrl?.trim();
     this.ctx = ctx;
     this.db = db;
     this.sql = ctx.storage.sql;
@@ -160,6 +163,26 @@ class TelemetryBindings {
       timestamp,
       data,
     );
+  }
+
+  notify(eventId, kind) {
+    if (!this.webhookUrl) return;
+    this.ctx.waitUntil(this.postWebhook(eventId, kind));
+  }
+
+  async postWebhook(eventId, kind) {
+    try {
+      const response = await fetch(this.webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(kind === "error" ? { eventId } : { eventId, kind }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) console.warn("Orca webhook rejected", eventId, response.status);
+    } catch {
+      console.warn("Orca webhook delivery failed", eventId);
+    }
   }
 
   publish(message) {

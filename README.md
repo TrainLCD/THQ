@@ -85,6 +85,41 @@ telemetry_auth_token = "change-me-telemetry"
 | `events_auth_token` | `THQ_EVENTS_AUTH_TOKEN` | — | Token allowed to send log and interaction events |
 | `telemetry_auth_token` | `THQ_TELEMETRY_AUTH_TOKEN` | — | Token allowed to send log/interaction events **and** location updates |
 
+## Orca telemetry webhook
+
+Set `THQ_ORCA_WEBHOOK_URL` to the Orca automation webhook URL in the server
+environment or Docker Compose `.env`. For Workers, run
+`npx wrangler secret put THQ_ORCA_WEBHOOK_URL` from `worker/`.
+Leave it unset to disable notifications.
+
+Each accepted `sendLogEvent` with level `error` triggers one background HTTP
+POST with `Content-Type: application/json` and a body such as
+`{"eventId":"fa661487-a3e4-4e53-9be1-a8042a806cb7"}`. The ID matches the
+log event in the WebSocket stream and history. Delivery is best effort with a
+five-second timeout. Failures are logged and do not retry or fail the mutation.
+
+Set `THQ_ORCA_RIDE_ALERTS=true` in the same server environment or as a Workers
+text variable to enable ride alerts at that URL. The default is error-only.
+Each additional POST contains a server-generated `eventId` and one `kind`:
+
+| Webhook kind | WebSocket type / history query | Trigger |
+|---|---|---|
+| absent (legacy error) | `log` / `logEvents` | Any error log |
+| `tts_queued` | `log` / `logEvents` | App warn exactly matching `[useTTS] Already playing, queuing text as pending` |
+| `tts_stalled` | `log` / `logEvents` | App warn beginning with `[ttsAudioPlayer] playback stalled, aborting:` |
+| `speed_missing` | `location_update` / `locations` | First missing speed in a session, including an omitted, null, or negative speed |
+
+Zero is a measured speed. Any measured speed re-arms the session's next alert.
+The server tracks the 1,024 most recently updated sessions with an active gap
+in memory. Eviction, a process restart, or a Durable Object reload can produce
+another alert during a continuing gap.
+
+Receivers should match `eventId` to `id` in the observer subscription or history
+and verify the corresponding type and trigger above before acting. Ignore unknown
+kinds and unmatched IDs. Use the observer token only on the THQ connection.
+Webhook delivery and subscription messages may arrive in either order. A local
+history write failure can leave a broadcast event available only in the stream.
+
 ## Authentication
 
 Three shared secrets grant exactly one role each:

@@ -6,13 +6,13 @@ mod domain;
 mod freeze;
 #[path = "../../src/graphql.rs"]
 mod graphql;
+#[path = "../../src/imu_arrival.rs"]
+mod imu_arrival;
 #[path = "../../src/rows.rs"]
 mod rows;
 #[path = "../../src/segment.rs"]
 mod segment;
 mod state;
-#[path = "../../src/imu_arrival.rs"]
-mod imu_arrival;
 #[path = "../../src/stop_comparison.rs"]
 mod stop_comparison;
 mod storage;
@@ -46,6 +46,9 @@ extern "C" {
     ) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
+    fn notify(this: &Bindings, event_id: &str, kind: &str) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     fn publish(this: &Bindings, message: &str) -> Result<(), JsValue>;
 }
 
@@ -55,7 +58,7 @@ pub struct Api(AppSchema);
 #[wasm_bindgen]
 impl Api {
     #[wasm_bindgen(constructor)]
-    pub fn new(bindings: Bindings) -> Result<Api, JsError> {
+    pub fn new(bindings: Bindings, ride_alerts: bool) -> Result<Api, JsError> {
         let topology = segment::LineTopology::read_csv(
             &include_bytes!("../../src/static/join.csv")[..],
             "embedded join.csv",
@@ -64,7 +67,10 @@ impl Api {
         let bindings = SendWrapper::new(bindings);
         Ok(Api(graphql::build_schema(
             storage::Storage(bindings.clone()),
-            Arc::new(state::TelemetryHub(bindings)),
+            Arc::new(state::TelemetryHub {
+                bindings,
+                ride_alerts,
+            }),
             segment::SegmentEstimator::new(topology),
         )))
     }

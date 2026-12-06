@@ -333,7 +333,32 @@ pub fn build_schema(
         .data(storage)
         .data(hub)
         .data(segmenter)
+        .data(MissingSpeedSessions::default())
         .finish()
+}
+
+// Track active gaps in acceptance order. Bound memory even when clients disappear.
+#[derive(Default)]
+struct MissingSpeedSessions(std::sync::Mutex<std::collections::VecDeque<String>>);
+
+impl MissingSpeedSessions {
+    fn starts_gap(&self, session: &str, missing: bool) -> bool {
+        let mut sessions = self.0.lock().unwrap();
+        if let Some(index) = sessions.iter().position(|item| item == session) {
+            sessions.remove(index);
+            if missing {
+                sessions.push_back(session.to_owned());
+            }
+            return false;
+        }
+        if missing {
+            if sessions.len() >= 1024 {
+                sessions.pop_front();
+            }
+            sessions.push_back(session.to_owned());
+        }
+        missing
+    }
 }
 
 #[derive(Default)]
@@ -1067,6 +1092,19 @@ impl MutationRoot {
 
         let serialized = serde_json::to_string(&OutgoingMessage::Log(log.clone()))?;
         hub.deliver(serialized, storage.store_log(&log)).await?;
+        if matches!(log.log.level, LogLevel::Error) {
+            hub.notify(&log.id, "error");
+        } else if hub.ride_alerts
+            && log.log.level == LogLevel::Warn
+            && log.log.r#type == LogType::App
+        {
+            let message = log.log.message.as_str();
+            if message == "[useTTS] Already playing, queuing text as pending" {
+                hub.notify(&log.id, "tts_queued");
+            } else if message.starts_with("[ttsAudioPlayer] playback stalled, aborting:") {
+                hub.notify(&log.id, "tts_stalled");
+            }
+        }
 
         Ok(SendLogEventPayload {
             session_id: log.session_id,
@@ -1292,11 +1330,19 @@ impl MutationRoot {
         let loc = segmenter.persist_durable(loc, storage).await?;
 
         let serialized = serde_json::to_string(&OutgoingMessage::LocationUpdate(loc.clone()))?;
+        let starts_speed_gap = hub.ride_alerts
+            && ctx
+                .data::<MissingSpeedSessions>()?
+                .starts_gap(&loc.session_id, loc.coords.speed.is_none());
         #[cfg(target_arch = "wasm32")]
         hub.publish(&serialized);
         #[cfg(not(target_arch = "wasm32"))]
         hub.deliver(serialized, storage.store_location(&loc))
             .await?;
+
+        if starts_speed_gap {
+            hub.notify(&loc.id, "speed_missing");
+        }
 
         let warning = input
             .coords
@@ -1670,6 +1716,106 @@ mod tests {
         assert_eq!(v["channel"], "production");
         assert_eq!(v["log"]["message"], "hello");
         assert_eq!(v["timestamp"], 1706000000000u64);
+    }
+
+    #[tokio::test]
+    async fn webhook_posts_matching_alerts_with_broadcast_ids() {
+        use axum::{routing::post, Json, Router};
+        use tokio::time::{timeout, Duration};
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let tx = tx.clone();
+                async move {
+                    tx.send(body).await.unwrap();
+                }
+            }),
+        );
+        let server = axum::Server::bind(&"127.0.0.1:0".parse().unwrap());
+        let url = format!("http://{}", server.local_addr());
+        let receiver = tokio::spawn(server.serve(app.into_make_service()));
+        let mut hub = TelemetryHub::new(20).with_webhook(&url).unwrap();
+        hub.ride_alerts = true;
+        let hub = Arc::new(hub);
+        let schema = test_schema(hub.clone());
+        let mutation = r#"mutation { sendLogEvent(input: {sessionId:"ride", appVersion:"1",
+            platform:ios, channel:production, timestamp:1, type:app, level:error,
+            message:"failure"}) {sessionId} }"#;
+        for level in ["warn", "error"] {
+            let response = schema
+                .execute(request(
+                    &mutation.replace("level:error", &format!("level:{level}")),
+                    EVENTS_ONLY,
+                ))
+                .await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+        }
+        let events = hub.snapshot().await;
+        let error: serde_json::Value = serde_json::from_str(&events[1]).unwrap();
+        let body = timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body, serde_json::json!({"eventId": error["id"]}));
+        for (query, auth, expected) in [
+            (
+                mutation.replace("level:error", "level:info").replace(
+                    "failure",
+                    "[useTTS] Already playing, queuing text as pending",
+                ),
+                EVENTS_ONLY,
+                None,
+            ),
+            (
+                mutation.replace("level:error", "level:warn").replace(
+                    "failure",
+                    "[useTTS] Already playing, queuing text as pending",
+                ),
+                EVENTS_ONLY,
+                Some("tts_queued"),
+            ),
+            (
+                mutation.replace("level:error", "level:warn").replace(
+                    "failure",
+                    "[ttsAudioPlayer] playback stalled, aborting: private-uri",
+                ),
+                EVENTS_ONLY,
+                Some("tts_stalled"),
+            ),
+            (
+                location_mutation("moving", ""),
+                TELEMETRY,
+                Some("speed_missing"),
+            ),
+            (location_mutation("moving", ", speed: -1"), TELEMETRY, None),
+            (location_mutation("moving", ", speed: 0"), TELEMETRY, None),
+            (
+                location_mutation("moving", ", speed: -1"),
+                TELEMETRY,
+                Some("speed_missing"),
+            ),
+        ] {
+            let response = schema.execute(request(&query, auth)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            if let Some(kind) = expected {
+                let event: serde_json::Value =
+                    serde_json::from_str(hub.snapshot().await.last().unwrap()).unwrap();
+                let body = timeout(Duration::from_secs(5), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    body,
+                    serde_json::json!({"eventId": event["id"], "kind": kind})
+                );
+            }
+        }
+        assert!(timeout(Duration::from_millis(100), rx.recv())
+            .await
+            .is_err());
+        receiver.abort();
     }
 
     #[tokio::test]

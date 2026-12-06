@@ -11,6 +11,8 @@ pub struct TelemetryHub {
     subscribers: Arc<RwLock<HashMap<Uuid, ClientTx>>>,
     buffer: Arc<RwLock<VecDeque<String>>>,
     capacity: usize,
+    pub ride_alerts: bool,
+    webhook: Option<(reqwest::Client, reqwest::Url)>,
 }
 
 impl TelemetryHub {
@@ -19,6 +21,44 @@ impl TelemetryHub {
             subscribers: Arc::new(RwLock::new(HashMap::new())),
             buffer: Arc::new(RwLock::new(VecDeque::with_capacity(capacity))),
             capacity,
+            ride_alerts: false,
+            webhook: None,
+        }
+    }
+
+    pub fn with_webhook(mut self, url: &str) -> anyhow::Result<Self> {
+        let url = reqwest::Url::parse(url.trim())
+            .map_err(|_| anyhow::anyhow!("invalid THQ_ORCA_WEBHOOK_URL"))?;
+        anyhow::ensure!(
+            matches!(url.scheme(), "http" | "https"),
+            "webhook requires HTTP or HTTPS"
+        );
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()?;
+        self.webhook = Some((client, url));
+        Ok(self)
+    }
+
+    pub fn notify(&self, event_id: &str, kind: &str) {
+        if let Some((client, url)) = &self.webhook {
+            let mut body = serde_json::json!({ "eventId": event_id });
+            if kind != "error" {
+                body["kind"] = kind.into();
+            }
+            let request = client.post(url.clone()).json(&body);
+            let event_id = event_id.to_owned();
+            tokio::spawn(async move {
+                match request.send().await {
+                    Ok(response) if response.status().is_success() => {}
+                    Ok(response) => {
+                        tracing::warn!(%event_id, status = %response.status(), "Orca webhook rejected")
+                    }
+                    Err(_) => tracing::warn!(%event_id, "Orca webhook delivery failed"),
+                }
+            });
         }
     }
 
