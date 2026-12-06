@@ -579,3 +579,13 @@ telemetry token. A retry with the same session and event ID returns the first
 saved decision. An observer can query `imuArrivalDecisions` by session ID and group results
 by `stopId`. The optional `from` (inclusive) and `to` (exclusive) filters use
 the device's UTC `occurredAt`. The separate `recordedAt` field gives the server time.
+
+For IMU arrival candidates, `holdReason` is the first guard that held the
+candidate and `fixSpeedMps` is the effective location speed checked by the
+client in metres per second. Zero is a measured speed. An unavailable
+effective speed or a payload without the field returns null. Older events do not identify a guard.
+These fields do not describe the separate handling of regular GPS updates.
+
+Use `scripts/investigate-ride.py --from START --to END evidence SESSION --imu-arrivals`
+with an observer token to include these events in the ride timeline. The
+timeline timestamp for a decision is its device-side `occurredAt`.

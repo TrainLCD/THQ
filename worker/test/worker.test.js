@@ -92,7 +92,25 @@ test(
       assert.equal(res.status, 200, body);
       return JSON.parse(body);
     };
-    await checkImuDecisions(gql);
+    const imuSession = await checkImuDecisions(gql);
+    const { stdout } = await promisify(execFile)("python3", [
+      "../scripts/investigate-ride.py",
+      "--from", "2026-12-04T23:56:00Z", "--to", "2026-12-05T00:01:00Z",
+      "evidence", imuSession, "--imu-arrivals",
+    ], {
+      env: {
+        ...process.env,
+        THQ_OBSERVER_AUTH_TOKEN: options.bindings.THQ_OBSERVER_AUTH_TOKEN,
+        THQ_GRAPHQL_URL: new URL("/graphql", await mf.ready).href,
+      },
+    });
+    const imuHistory = JSON.parse(stdout).timeline.filter(
+      (row) => row.stream === "imuArrivalDecisions"
+    );
+    assert.equal(imuHistory.length, 7);
+    assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
+    assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
+    assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);
     if (process.env.THQ_REFERENCE_URL)
       await checkImuDecisions((query, token) => gql(query, token, true));
     const malformed = await mf.dispatchFetch("http://local/graphql", {

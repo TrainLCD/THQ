@@ -18,6 +18,15 @@ pub enum ImuArrivalOutcome {
     DistanceArrivalApplied,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
+pub enum ImuArrivalHoldReason {
+    Moving,
+    AutoMode,
+    RouteChanged,
+    ManualCorrection,
+    FreshLocation,
+}
+
 #[derive(InputObject, SimpleObject, Serialize, Deserialize)]
 #[graphql(
     input_name = "ImuArrivalDecisionInput",
@@ -29,6 +38,8 @@ pub struct ImuArrivalInput {
     stop_id: String,
     occurred_at: DateTime<Utc>,
     outcome: ImuArrivalOutcome,
+    hold_reason: Option<ImuArrivalHoldReason>,
+    fix_speed_mps: Option<f64>,
     origin_station_id: Option<i32>,
     target_station_id: Option<i32>,
     eta_seconds: Option<f64>,
@@ -77,6 +88,7 @@ impl ImuArrivalInput {
             [
                 self.eta_seconds,
                 self.elapsed_seconds,
+                self.fix_speed_mps,
                 self.fix_accuracy_meters
             ]
             .into_iter()
@@ -169,4 +181,21 @@ pub async fn history(
         .rows::<Row>(SQL, serde_json::json!([session, from, to, limit]))
         .await?;
     rows.into_iter().map(Row::decode).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_payload_saved_before_hold_diagnostics() {
+        let row = Row {
+            payload: r#"{"event_id":"a","session_id":"s","stop_id":"x","occurred_at":"2026-01-01T00:00:00Z","outcome":"ArrivalHeld"}"#.into(),
+            recorded_at: "2026-01-01T00:00:01Z".into(),
+        };
+        let saved = row.decode().unwrap();
+        assert_eq!(saved.input.outcome, ImuArrivalOutcome::ArrivalHeld);
+        assert_eq!(saved.input.hold_reason, None);
+        assert_eq!(saved.input.fix_speed_mps, None);
+    }
 }

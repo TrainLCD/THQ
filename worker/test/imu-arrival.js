@@ -4,7 +4,7 @@ export async function checkImuDecisions(gql) {
   const ride = crypto.randomUUID();
   const time = "2026-12-04T23:56:15Z";
   const fields =
-    "sessionId eventId stopId occurredAt recordedAt outcome targetStationId etaSeconds elapsedSeconds fixAccuracyMeters";
+    "sessionId eventId stopId occurredAt recordedAt outcome targetStationId etaSeconds elapsedSeconds fixAccuracyMeters holdReason fixSpeedMps";
   const write = (id, outcome, at = time, extra = "") =>
     `mutation { sendImuArrivalDecision(input: {sessionId:"${ride}", eventId:"${id}", stopId:"nerima", occurredAt:"${at}", outcome:${outcome}, targetStationId:9930135, etaSeconds:78.3, elapsedSeconds:18.6 ${extra}}) { ${fields} } }`;
   const read = (session, filter = "") =>
@@ -57,4 +57,20 @@ export async function checkImuDecisions(gql) {
     ["c"]
   );
   assert.deepEqual(await rows(ride + "-other"), []);
+  for (const [id, extra, reason, speed] of [
+    ["moving", "holdReason:MOVING fixSpeedMps:3", "MOVING", 3],
+    ["stopped", "holdReason:FRESH_LOCATION fixSpeedMps:0", "FRESH_LOCATION", 0],
+    ["missing", "holdReason:FRESH_LOCATION", "FRESH_LOCATION", null],
+    ["legacy", "", null, null],
+  ]) {
+    const saved = await gql(write(id, "ARRIVAL_HELD", time, extra), "telemetry");
+    assert.equal(saved.errors, undefined);
+    const row = (await rows(ride)).find((r) => r.eventId === id);
+    assert.deepEqual([row.holdReason, row.fixSpeedMps], [reason, speed]);
+  }
+  const invalid = await gql(
+    write("bad-speed", "ARRIVAL_HELD", time, "fixSpeedMps:-1"), "events"
+  );
+  assert.ok(invalid.errors);
+  return ride;
 }
