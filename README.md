@@ -192,7 +192,7 @@ mutation {
 
 #### Canary ride waveforms
 
-A Canary client that has obtained consent can submit a batch with `sendRideWaveform(input: RideWaveformInput!): Boolean!` using its telemetry token. A successful response confirms persistence. The session ID, capture ID and sequence identify a batch. An identical retry succeeds; conflicting content for an existing key returns an error and preserves the first write. Waveforms use a dedicated table in PostgreSQL and D1. WebSocket subscribers and interaction history receive ordinary events only.
+During rail guidance, the native Canary app submits batches when the telemetry setting is on. It calls `sendRideWaveform(input: RideWaveformInput!): Boolean!` with its telemetry token. A successful response confirms persistence. The session ID, capture ID and sequence identify a batch. An identical retry succeeds; conflicting content for an existing key returns an error and preserves the first write. Waveforms use a dedicated table in PostgreSQL and D1. WebSocket subscribers and interaction history receive ordinary events only.
 
 Version 1 accepts up to 256 samples per batch (256 KiB of serialized payload). The client supplies its platform, channel, app version, optional device, Unix timestamp in milliseconds and a final flag. An empty final batch can close a capture. Each sample starts with its stream name and wall-clock receipt time in milliseconds. Motion contains native acceleration and rotation measurements with their own timestamps. Field and pressure samples carry native time in seconds followed by the three magnetic axes or pressure in hPa.
 
@@ -624,7 +624,7 @@ On consenting canary rides, `magneticSd` is the standard deviation of
 field strength (µT) calculated for that observation, including vetoed
 observations. Zero denotes no variation. Missing windows and old records
 have null. Use `appVersion` to find the client build's `FIELD_CUTOFF` in
-`src/lib/imuStopTrial.ts`. Sample waveforms are not submitted.
+`src/lib/imuStopTrial.ts`. This IMU decision event carries the summary. Canary ride waveforms are stored through the separate `sendRideWaveform` mutation.
 
 An IMU decision can carry an optional `evidence.barometer` object. Read its
 `sampleSensorMs` on the same monotonic millisecond clock as `evidence.sensorMs`.
