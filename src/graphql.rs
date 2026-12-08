@@ -366,6 +366,38 @@ pub struct QueryRoot;
 
 #[Object]
 impl QueryRoot {
+    /// Finds waveform captures in a time range without requiring location history.
+    async fn ride_waveform_captures(
+        &self,
+        ctx: &Context<'_>,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        #[graphql(default = 100)] limit: i32,
+    ) -> Result<Vec<crate::ride_waveform::RideWaveformCapture>> {
+        if !ctx.data::<RequestAuth>()?.can_read_events {
+            return Err("unauthorized: observer token required".into());
+        }
+        Ok(crate::ride_waveform::captures(ctx.data::<Storage>()?, from, to, limit).await?)
+    }
+
+    /// Reads a page of opted-in sensor samples in capture and sequence order.
+    async fn ride_waveforms(
+        &self,
+        ctx: &Context<'_>,
+        session_id: String,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        after: Option<crate::ride_waveform::WaveformCursor>,
+        #[graphql(default = 8)] limit: i32,
+    ) -> Result<Vec<crate::ride_waveform::RideWaveform>> {
+        if !ctx.data::<RequestAuth>()?.can_read_events {
+            return Err("unauthorized: observer token required".into());
+        }
+        Ok(crate::ride_waveform::history(
+            ctx.data::<Storage>()?, &session_id, from, to, after, limit,
+        ).await?)
+    }
+
     async fn imu_arrival_decisions(
         &self,
         ctx: &Context<'_>,
@@ -983,6 +1015,19 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    /// Acknowledges a persisted chunk or an identical retry without broadcasting the samples.
+    async fn send_ride_waveform(
+        &self,
+        ctx: &Context<'_>,
+        input: crate::ride_waveform::RideWaveform,
+    ) -> Result<bool> {
+        if !ctx.data::<RequestAuth>()?.can_send_location {
+            return Err("unauthorized: telemetry token required".into());
+        }
+        input.store(ctx.data::<Storage>()?).await?;
+        Ok(true)
+    }
+
     async fn send_imu_arrival_decision(
         &self,
         ctx: &Context<'_>,

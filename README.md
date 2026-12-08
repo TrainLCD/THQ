@@ -124,7 +124,7 @@ history write failure can leave a broadcast event available only in the stream.
 
 Three shared secrets grant exactly one role each:
 
-| Token | WebSocket subscribe | History queries (`logEvents` / `interactionEvents` / `locations`) | Freeze queries (`locationFreezes` / `locationFreezeSessions` / `locationFreezeSummary`) | `sendLogEvent` / `sendInteractionEvent` | `sendLocation` |
+| Token | WebSocket subscribe | History queries (including ride waveforms) | Freeze queries (`locationFreezes` / `locationFreezeSessions` / `locationFreezeSummary`) | `sendLogEvent` / `sendInteractionEvent` | `sendLocation` / `sendRideWaveform` |
 |---|---|---|---|---|---|
 | Observer | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Events | ❌ | ❌ | ❌ | ✅ | ❌ |
@@ -132,7 +132,7 @@ Three shared secrets grant exactly one role each:
 
 - **WebSocket** — send the observer token via subprotocols: `Sec-WebSocket-Protocol: thq, thq-auth-<token>`
 - **GraphQL mutations** — send the events or telemetry token via `Authorization: Bearer <token>`
-- **GraphQL history and freeze queries** — send the observer token via `Authorization: Bearer <token>`; raw event data is exposed only to the observation role that already sees it in real time over WebSocket
+- **GraphQL history and freeze queries** — send the observer token via `Authorization: Bearer <token>`; ride waveforms are retrieved through the dedicated history queries
 - **GraphQL aggregated queries** (`accuracyByLine`) — no authentication (aggregated data only)
 
 Authentication is always enforced. At least one token must be configured, or the server refuses to start.
@@ -189,6 +189,26 @@ mutation {
 ```
 
 `properties` is an optional flat object — the TS equivalent is `Record<string, string | number | boolean | null>`. Nested objects and arrays are rejected.
+
+#### Canary ride waveforms
+
+A Canary client that has obtained consent can submit a batch with `sendRideWaveform(input: RideWaveformInput!): Boolean!` using its telemetry token. A successful response confirms persistence. The session ID, capture ID and sequence identify a batch. An identical retry succeeds; conflicting content for an existing key returns an error and preserves the first write. Waveforms use a dedicated table in PostgreSQL and D1. WebSocket subscribers and interaction history receive ordinary events only.
+
+Version 1 accepts up to 256 samples per batch (256 KiB of serialized payload). The client supplies its platform, channel, app version, optional device, Unix timestamp in milliseconds and a final flag. An empty final batch can close a capture. Each sample starts with its stream name and wall-clock receipt time in milliseconds. Motion contains native acceleration and rotation measurements with their own timestamps. Field and pressure samples carry native time in seconds followed by the three magnetic axes or pressure in hPa.
+
+Use an observer token to find captures by time, including rides without location fixes. The listed first and last timestamps and batch counts cover the requested half-open time range. To replay a selected session, query `rideWaveforms(sessionId:, from:, to:, after:, limit:)` with the same bounds. Read up to eight batches per page and pass the last capture ID and sequence as the next `WaveformCursor`.
+
+```graphql
+query Captures($from: DateTime!, $to: DateTime!) {
+  rideWaveformCaptures(from: $from, to: $to) {
+    sessionId
+    captureId
+    firstTimestamp
+    lastTimestamp
+    batchCount
+  }
+}
+```
 
 #### `sendLocation` — Submit a location update
 
