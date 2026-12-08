@@ -196,11 +196,11 @@ During rail guidance, the native Canary app submits batches when the telemetry s
 
 Version 1 accepts up to 256 samples per batch (256 KiB of serialized payload). The client supplies its platform, channel, app version, optional device, Unix timestamp in milliseconds and a final flag. An empty final batch can close a capture. Each sample starts with its stream name and wall-clock receipt time in milliseconds. Motion contains native acceleration and rotation measurements with their own timestamps. Field and pressure samples carry native time in seconds followed by the three magnetic axes or pressure in hPa.
 
-Use an observer token to find captures by time, including rides without location fixes. The listed first and last timestamps and batch counts cover the requested half-open time range. To replay a selected session, query `rideWaveforms(sessionId:, from:, to:, after:, limit:)` with the same bounds. Read up to eight batches per page and pass the last capture ID and sequence as the next `WaveformCursor`.
+Use an observer token to find captures by time, including rides without location fixes. The listed first and last timestamps and batch counts cover the requested half-open time range. The list returns 100 captures per page by default, with a maximum of 101. To read the next page, keep the time range and pass the last row's `firstTimestamp`, `sessionId`, and `captureId` as `after`. To replay a selected session, query `rideWaveforms(sessionId:, from:, to:, after:, limit:)` with the same bounds. Read up to eight batches per page and pass the last capture ID and sequence as the next `WaveformCursor`.
 
 ```graphql
-query Captures($from: DateTime!, $to: DateTime!) {
-  rideWaveformCaptures(from: $from, to: $to) {
+query Captures($from: DateTime!, $to: DateTime!, $after: WaveformCaptureCursor) {
+  rideWaveformCaptures(from: $from, to: $to, after: $after) {
     sessionId
     captureId
     firstTimestamp

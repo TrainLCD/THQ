@@ -372,12 +372,13 @@ impl QueryRoot {
         ctx: &Context<'_>,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
+        after: Option<crate::ride_waveform::WaveformCaptureCursor>,
         #[graphql(default = 100)] limit: i32,
     ) -> Result<Vec<crate::ride_waveform::RideWaveformCapture>> {
         if !ctx.data::<RequestAuth>()?.can_read_events {
             return Err("unauthorized: observer token required".into());
         }
-        Ok(crate::ride_waveform::captures(ctx.data::<Storage>()?, from, to, limit).await?)
+        Ok(crate::ride_waveform::captures(ctx.data::<Storage>()?, from, to, after, limit).await?)
     }
 
     /// Reads a page of opted-in sensor samples in capture and sequence order.

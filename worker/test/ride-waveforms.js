@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { randomInt } from "node:crypto";
 
 export async function checkRideWaveforms(gql) {
   const session = crypto.randomUUID();
-  const time = 1700000000000;
+  // Per-run windows keep concurrent runs and old fixtures in the reference DB separate.
+  const time = Date.UTC(2060, 0, 1) + randomInt(2 ** 40) * 4;
   const from = new Date(time).toISOString();
   const to = new Date(time + 1).toISOString();
   const fields =
@@ -90,11 +92,15 @@ export async function checkRideWaveforms(gql) {
   assert.deepEqual(rest[0].samples, JSON.parse(samples));
   assert.deepEqual(await rows('after:{captureId:"b",sequence:0}'), []);
   assert.deepEqual(await rows("", "observer", session + "-other"), []);
-  const list = `{rideWaveformCaptures(from:"${from}",to:"${to}"){sessionId captureId firstTimestamp lastTimestamp batchCount}}`;
-  assert.ok((await gql(list, "telemetry")).errors);
-  const matches = (
-    await gql(list, "observer")
-  ).data.rideWaveformCaptures.filter((c) => c.sessionId === session);
+  const list = (args = "", end = to) =>
+    `{rideWaveformCaptures(from:"${from}",to:"${end}" ${args}){sessionId captureId firstTimestamp lastTimestamp batchCount}}`;
+  assert.ok((await gql(list(), "telemetry")).errors);
+  const captures = async (args, end) => {
+    const result = await gql(list(args, end), "observer");
+    assert.equal(result.errors, undefined);
+    return result.data.rideWaveformCaptures;
+  };
+  const matches = await captures();
   assert.deepEqual(
     matches.map((c) => [
       c.captureId,
@@ -108,10 +114,50 @@ export async function checkRideWaveforms(gql) {
     ],
   );
   const partial = await gql(
-    `{rideWaveforms(sessionId:"${session}",from:"2023-11-14T22:13:20.0005Z",to:"2023-11-14T22:13:20.0015Z"){captureId}}`,
+    `{rideWaveforms(sessionId:"${session}",from:"${from.replace("Z", "5Z")}",to:"${to.replace("Z", "5Z")}"){captureId}}`,
     "observer",
   );
   assert.deepEqual(partial.data.rideWaveforms, [{ captureId: "outside" }]);
+  const expectedIds = ["a", "b"];
+  for (let i = 0; i < 99; i++) {
+    const id = `c${String(i).padStart(2, "0")}`;
+    assert.equal((await write(id, 0)).data?.sendRideWaveform, true);
+    expectedIds.push(id);
+  }
+  const other = session + "-next";
+  assert.equal(
+    (await write("a", 0, samples, { sessionId: JSON.stringify(other) })).data
+      ?.sendRideWaveform,
+    true,
+  );
+  // A later batch of an earlier capture must not introduce that capture again on page two.
+  assert.equal(
+    (await write("a", 3, "[]", { timestamp: time + 1, final: true })).data
+      ?.sendRideWaveform,
+    true,
+  );
+  const throughNextMs = new Date(time + 2).toISOString();
+  const page = await captures("limit:101", throughNextMs);
+  assert.deepEqual(
+    page.map((c) => [c.sessionId, c.captureId]),
+    expectedIds.map((id) => [session, id]),
+  );
+  const cursor = ({ firstTimestamp, sessionId, captureId }) =>
+    `after:{firstTimestamp:${firstTimestamp},sessionId:${JSON.stringify(sessionId)},captureId:${JSON.stringify(captureId)}}`;
+  const next = await captures(cursor(page.at(-1)), throughNextMs);
+  assert.deepEqual(
+    next.map((c) => [c.firstTimestamp, c.sessionId, c.captureId]),
+    [
+      [time, other, "a"],
+      [time + 1, session, "outside"],
+    ],
+  );
+  assert.deepEqual(await captures(cursor(next.at(-1)), throughNextMs), []);
+  assert.deepEqual(await captures(cursor(page.at(-2)), to), [
+    page.at(-1),
+    next[0],
+  ]);
+  assert.ok((await gql(list("limit:102"), "observer")).errors);
   const interactions = await gql(
     `{interactionEvents(sessionId:"${session}"){id}}`,
     "observer",

@@ -242,11 +242,19 @@ pub struct RideWaveformCapture {
     batch_count: i64,
 }
 
+#[derive(InputObject)]
+pub struct WaveformCaptureCursor {
+    first_timestamp: i64,
+    session_id: String,
+    capture_id: String,
+}
+
 /// Metadata only: a ride with no location fixes can still be found by its capture time.
 pub async fn captures(
     storage: &Storage,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    after: Option<WaveformCaptureCursor>,
     limit: i32,
 ) -> anyhow::Result<Vec<RideWaveformCapture>> {
     let (start, end) = bounds(from, to)?;
@@ -254,20 +262,39 @@ pub async fn captures(
         (1..=101).contains(&limit),
         "capture limit must be between 1 and 101"
     );
+    let (timestamp, session, capture) = match after {
+        Some(cursor) => {
+            ensure!(
+                cursor.first_timestamp >= 0
+                    && valid_id(&cursor.session_id)
+                    && valid_id(&cursor.capture_id),
+                "invalid waveform capture cursor"
+            );
+            (cursor.first_timestamp, cursor.session_id, cursor.capture_id)
+        }
+        None => (-1, String::new(), String::new()),
+    };
     const SQL: &str = "SELECT session_id,capture_id,MIN(timestamp_ms) AS first_timestamp,
         MAX(timestamp_ms) AS last_timestamp,COUNT(*) AS batch_count FROM ride_waveform_chunks
         WHERE timestamp_ms >= $1 AND timestamp_ms < $2 GROUP BY session_id,capture_id
-        ORDER BY first_timestamp,session_id,capture_id LIMIT $3";
+        HAVING (MIN(timestamp_ms),session_id,capture_id) > ($3,$4,$5)
+        ORDER BY first_timestamp,session_id,capture_id LIMIT $6";
     #[cfg(not(target_arch = "wasm32"))]
     let rows = sqlx::query_as(SQL)
         .bind(start)
         .bind(end)
+        .bind(timestamp)
+        .bind(session)
+        .bind(capture)
         .bind(limit)
         .fetch_all(storage.pool()?)
         .await?;
     #[cfg(target_arch = "wasm32")]
     let rows = storage
-        .rows(SQL, serde_json::json!([start, end, limit]))
+        .rows(
+            SQL,
+            serde_json::json!([start, end, timestamp, session, capture, limit]),
+        )
         .await?;
     Ok(rows)
 }
