@@ -1,3 +1,4 @@
+mod ride_waveform;
 mod rows;
 mod config;
 mod domain;

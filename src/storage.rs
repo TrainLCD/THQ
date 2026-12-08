@@ -292,6 +292,10 @@ impl Storage {
         .execute(pool)
         .await?;
 
+        sqlx::raw_sql(include_str!("../worker/migrations/0004_ride_waveforms.sql"))
+            .execute(pool)
+            .await?;
+
         sqlx::query(include_str!("stop_comparison_table.sql"))
             .execute(pool)
             .await

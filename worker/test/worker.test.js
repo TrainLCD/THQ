@@ -1,3 +1,4 @@
+import { checkRideWaveforms } from "./ride-waveforms.js";
 import { checkImuDecisions } from "./imu-arrival.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -92,6 +93,9 @@ test(
       assert.equal(res.status, 200, body);
       return JSON.parse(body);
     };
+    await checkRideWaveforms(gql);
+    if (process.env.THQ_REFERENCE_URL)
+      await checkRideWaveforms((query, token) => gql(query, token, true));
     const imuSession = await checkImuDecisions(gql);
     if (process.env.THQ_REFERENCE_URL)
       await checkImuDecisions((query, token) => gql(query, token, true));
