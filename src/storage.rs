@@ -308,9 +308,11 @@ impl Storage {
             .context("failed to prepare stop comparison table")?;
 
         sqlx::raw_sql(include_str!("ride_label_source.sql")).execute(pool).await?;
-        // PostgreSQL supports CREATE OR REPLACE VIEW while SQLite uses IF NOT EXISTS.
-        let scoring_view = include_str!("../worker/migrations/0007_ride_scoring_labels.sql")
-            .replacen("CREATE VIEW IF NOT EXISTS", "CREATE OR REPLACE VIEW", 1);
+        // Replace the view in place on PostgreSQL, preserving dependent objects.
+        let (_, create) = include_str!("../worker/migrations/0008_merge_visit_edits.sql")
+            .split_once(';')
+            .expect("D1 drops the old scoring view before creating its replacement");
+        let scoring_view = create.replacen("CREATE VIEW", "CREATE OR REPLACE VIEW", 1);
         sqlx::raw_sql(&scoring_view).execute(pool).await?;
 
         Ok(())

@@ -95,27 +95,39 @@ pub async fn edit(
         return Ok(());
     }
     ensure!(current.0 == revision, "stale revision");
-    let next = revision
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("revision overflow"))?;
-    const SQL: &str = "INSERT INTO ride_label_edits(session_id,target,disabled,revision)
-        VALUES($1,$2,$3,$4) ON CONFLICT(session_id,target) DO UPDATE
-        SET disabled=excluded.disabled,revision=excluded.revision
-        WHERE ride_label_edits.revision=$5 RETURNING target";
+    ensure!(revision < i32::MAX, "revision overflow");
+    // The first edit creates a row. Later visit edits update all inherited targets
+    // in one statement, including any exclusions hidden behind the chosen visit ID.
+    let sql = if revision == 0 {
+        "INSERT INTO ride_label_edits(session_id,target,revision,disabled)
+         VALUES($1,$2,$3+1,$4) ON CONFLICT(session_id,target) DO NOTHING RETURNING target"
+    } else {
+        // Check the combined revision, then compare each stored revision as well
+        // in case a concurrent PostgreSQL update acquired the row lock first.
+        "WITH matched AS MATERIALIZED (
+            SELECT DISTINCT e.target, e.revision FROM ride_label_edits e
+            JOIN ride_scoring_labels l ON l.session_id=e.session_id
+                AND e.target IN (l.visit_id, l.original_visit_id, l.comparison_visit_id)
+            WHERE l.session_id=$1 AND l.visit_id=$2 AND l.visit_revision=$3
+         )
+         UPDATE ride_label_edits SET disabled=$4, revision=revision+1
+         WHERE session_id=$1 AND (target,revision) IN (SELECT target,revision FROM matched)
+           AND $3 <= 2147483647 - (SELECT count(*) FROM matched)
+         RETURNING target"
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let rows = sqlx::query_as::<_, Edit>(SQL)
+    let rows = sqlx::query_as::<_, Edit>(sql)
         .bind(session)
         .bind(target)
-        .bind(i32::from(disabled))
-        .bind(next)
         .bind(revision)
+        .bind(i32::from(disabled))
         .fetch_all(storage.pool()?)
         .await?;
     #[cfg(target_arch = "wasm32")]
     let rows = storage
         .rows::<Edit>(
-            SQL,
-            serde_json::json!([session, target, i32::from(disabled), next, revision]),
+            sql,
+            serde_json::json!([session, target, revision, i32::from(disabled)]),
         )
         .await?;
     ensure!(

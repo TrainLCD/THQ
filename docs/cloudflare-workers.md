@@ -43,4 +43,8 @@ Ride scoring reads `rideLabels(sessionId: ...)` with the observer token. The def
 
 Theia and the observer CLI send the observer bearer credential and the existing event-writing credential in `X-THQ-Events-Token` for `editRideLabel`. A label target supports cancellation. A visit target supports exclusion and restoration against the observed revision. Original interaction events and waveform chunks remain available through their existing queries.
 
+If a late observation joins previously edited visits, any outstanding exclusion applies to the entire visit. A single edit keeps its target and revision. With multiple edits, the existing target of the inferred visit takes precedence and the revision sums the distinct targets' revisions. Restoring or excluding the visit updates all matching edits together. Read the new revision from `rideLabels` after each edit. Cancelling an individual label remains independent.
+
+Apply pending D1 migrations before updating the Worker. Databases already at 0007 need 0008, which replaces the scoring view and retains all observations and edits. The native server replaces the equivalent PostgreSQL view on startup. Neither upgrade requires replaying events.
+
 The stop-comparison summary applies the same label state to the matching session, station, kind and millisecond. A historical comparison with no matching interaction supplies its own label. Cancelling one endpoint removes the labeled travel interval. An eligible arrival can still score detection by itself. Segment totals, candidate timestamps and sensor coverage continue to describe the underlying recording.
