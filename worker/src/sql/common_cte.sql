@@ -10,11 +10,12 @@ WITH candidate_sessions AS (
 ),
 ordered AS (
   SELECT l.session_id, l.device, l.line_id, l.segment_id, l.from_station_id, l.to_station_id,
-         l.latitude, l.longitude, l.accuracy, l.speed, l.timestamp,
+         l.latitude, l.longitude, l.accuracy, l.location_timestamp_ms, l.speed, l.timestamp,
          l.app_version, l.platform, l.channel,
          LEAD(l.timestamp) OVER w AS next_timestamp,
          LEAD(l.latitude)  OVER w AS next_latitude,
          LEAD(l.longitude) OVER w AS next_longitude,
+         LEAD(l.location_timestamp_ms) OVER w AS next_location_timestamp_ms,
          LEAD(l.accuracy)  OVER w AS next_accuracy,
          LEAD(l.speed)     OVER w AS next_speed
   FROM location_logs l

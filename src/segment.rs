@@ -547,6 +547,7 @@ mod tests {
             coords: crate::domain::OutgoingCoords {
                 latitude: 0.0,
                 longitude: 0.0,
+                location_timestamp_ms: None,
                 accuracy: None,
                 speed: None,
             },
@@ -598,6 +599,7 @@ mod tests {
             coords: crate::domain::OutgoingCoords {
                 latitude: 0.0,
                 longitude: 0.0,
+                location_timestamp_ms: None,
                 accuracy: None,
                 speed: None,
             },
@@ -713,6 +715,7 @@ mod tests {
             coords: crate::domain::OutgoingCoords {
                 latitude: 0.0,
                 longitude: 0.0,
+                location_timestamp_ms: None,
                 accuracy: None,
                 speed: None,
             },
@@ -758,6 +761,7 @@ mod tests {
             coords: crate::domain::OutgoingCoords {
                 latitude: 0.0,
                 longitude: 0.0,
+                location_timestamp_ms: None,
                 accuracy: None,
                 speed: None,
             },

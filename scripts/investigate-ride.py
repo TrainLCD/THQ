@@ -96,7 +96,7 @@ def main():
     params = "sessionId: $id, from: $from, to: $to, limit: 121"
     query = """query($id: String!, $from: DateTime!, $to: DateTime!) {
       locations(PARAMS) { id timestamp state lineId stationId fromStationId toStationId
-                            coords { latitude longitude accuracy speed } }
+                            coords { latitude longitude accuracy speed locationTimestampMs } }
       logEvents(PARAMS) { id timestamp type level message }
       interactionEvents(PARAMS) { id timestamp eventName properties }
     """

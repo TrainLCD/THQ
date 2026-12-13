@@ -14,9 +14,11 @@ SELECT f.session_id,
        f.latitude        AS lat_before_gap,
        f.longitude       AS lon_before_gap,
        f.accuracy        AS accuracy_before_gap,
+       f.location_timestamp_ms AS location_timestamp_ms_before_gap,
        f.next_latitude   AS lat_after_gap,
        f.next_longitude  AS lon_after_gap,
        f.next_accuracy   AS accuracy_after_gap,
+       f.next_location_timestamp_ms AS location_timestamp_ms_after_gap,
        f.next_speed      AS speed_after_gap,
        f.alive_event_count
 FROM freezes_alive f
