@@ -1,3 +1,4 @@
+import { checkRideLabels } from "./ride-labels.js";
 import { checkRideWaveforms } from "./ride-waveforms.js";
 import { checkImuDecisions } from "./imu-arrival.js";
 import assert from "node:assert/strict";
@@ -77,12 +78,13 @@ test(
         },
       },
     );
-    const gql = async (query, token, native = false) => {
+    const gql = async (query, token, native = false, writer = false) => {
       const init = {
         method: "POST",
         headers: {
           "content-type": "application/json",
           authorization: "Bearer " + token,
+          ...(writer ? { "x-thq-events-token": "events" } : {}),
         },
         body: JSON.stringify({ query }),
       };
@@ -251,5 +253,11 @@ test(
     assert.equal(imuHistory.find((row) => row.eventId === "moving").holdReason, "MOVING");
     assert.equal(imuHistory.find((row) => row.eventId === "stopped").fixSpeedMps, 0);
     assert.equal(imuHistory.find((row) => row.eventId === "legacy").holdReason, null);
+    for (const native of process.env.THQ_REFERENCE_URL ? [false, true] : [false]) {
+      const url = new URL("/graphql", native ? process.env.THQ_REFERENCE_URL : await mf.ready).href;
+      await checkRideLabels((query, token, writer) => gql(query, token, native, writer),
+        (session, id) => promisify(execFile)("python3", ["../scripts/investigate-ride.py", "cancel-label", session, id],
+          { env: { ...process.env, ...options.bindings, THQ_GRAPHQL_URL: url } }));
+    }
   },
 );

@@ -227,6 +227,7 @@ fn request_auth(headers: &HeaderMap, auth: &AuthConfig) -> RequestAuth {
             can_send_events: false,
             can_send_location: false,
             can_read_events: false,
+            can_edit_labels: false,
         };
     };
 
@@ -244,6 +245,9 @@ fn request_auth(headers: &HeaderMap, auth: &AuthConfig) -> RequestAuth {
     RequestAuth {
         can_send_events,
         can_send_location,
+        can_edit_labels: can_read_events && headers.get("x-thq-events-token")
+            .zip(auth.events_token.as_ref())
+            .is_some_and(|(provided, expected)| bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))),
         can_read_events,
     }
 }

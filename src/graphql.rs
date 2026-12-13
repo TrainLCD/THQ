@@ -40,11 +40,13 @@ pub type AppSchema = Schema<QueryRoot, MutationRoot, EmptySubscription>;
 /// - the telemetry token grants `can_send_events` and `can_send_location`
 /// - the observer token only grants `can_read_events` (raw history queries,
 ///   mirroring its WebSocket observation role)
+/// - pairing the observer bearer with the event-writer header grants label editing
 #[derive(Clone, Copy)]
 pub struct RequestAuth {
     pub can_send_events: bool,
     pub can_send_location: bool,
     pub can_read_events: bool,
+    pub can_edit_labels: bool,
 }
 
 const HARD_LIMIT: i32 = 2000;
@@ -366,6 +368,22 @@ pub struct QueryRoot;
 
 #[Object]
 impl QueryRoot {
+    async fn ride_labels(
+        &self,
+        ctx: &Context<'_>,
+        session_id: String,
+        #[graphql(default = false)] include_disabled: bool,
+    ) -> Result<Vec<crate::ride_labels::RideLabel>> {
+        if !ctx.data::<RequestAuth>()?.can_read_events {
+            return Err("observer token required".into());
+        }
+        let mut labels = crate::ride_labels::history(ctx.data::<Storage>()?, &session_id).await?;
+        if !include_disabled {
+            labels.retain(|row| row.eligible());
+        }
+        Ok(labels)
+    }
+
     /// Finds waveform captures in a time range without requiring location history.
     async fn ride_waveform_captures(
         &self,
@@ -1016,6 +1034,28 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
+    async fn edit_ride_label(
+        &self,
+        ctx: &Context<'_>,
+        session_id: String,
+        target: String,
+        disabled: bool,
+        expected_revision: i32,
+    ) -> Result<bool> {
+        if !ctx.data::<RequestAuth>()?.can_edit_labels {
+            return Err("observer and event writer credentials required".into());
+        }
+        crate::ride_labels::edit(
+            ctx.data::<Storage>()?,
+            &session_id,
+            &target,
+            disabled,
+            expected_revision,
+        )
+        .await?;
+        Ok(true)
+    }
+
     /// Acknowledges a persisted chunk or an identical retry without broadcasting the samples.
     async fn send_ride_waveform(
         &self,
@@ -1660,16 +1700,19 @@ mod tests {
         can_send_events: true,
         can_send_location: false,
         can_read_events: false,
+        can_edit_labels: false,
     };
     const TELEMETRY: RequestAuth = RequestAuth {
         can_send_events: true,
         can_send_location: true,
         can_read_events: false,
+        can_edit_labels: false,
     };
     const OBSERVER: RequestAuth = RequestAuth {
         can_send_events: false,
         can_send_location: false,
         can_read_events: true,
+        can_edit_labels: false,
     };
 
     fn test_schema(hub: Arc<TelemetryHub>) -> AppSchema {

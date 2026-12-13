@@ -18,3 +18,7 @@ PR 本文には確認内容と指摘への対応を記載し、次の形式の�
 ```text
 Local-Agent-Review: PASS <head SHA> <base branch> by <agent name>
 ```
+
+## 自然言語で実発着の削除を依頼されたとき
+
+「この走行のA駅の発車記録を削除して」などの依頼では、まず上記の sessions で走行を特定し、`python3 scripts/investigate-ride.py labels SESSION_ID` で候補を列挙する。識別子が `label/comparison-` で始まるものは比較データ由来で、実入力の有無を判別できない。実入力の削除候補から外し、比較データしか見つからない場合は由来と時刻を伝えて対象を確認する。駅名を路線の駅 ID と照合し、到着・発車、時刻、再訪を区別する。走行・駅・実入力が一意でなければ候補時刻を示して質問し、回答まで変更しない。対象が一意なら `python3 scripts/investigate-ride.py cancel-label SESSION_ID LABEL_ID` を実行し、labels で cancelled を再確認する。記録済みの実発着を論理削除する操作で、元データと波形は保持される。読み取りには observer、変更には追加で実行環境の THQ_EVENTS_AUTH_TOKEN を使う。秘密値を出力・要求しない。

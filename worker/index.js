@@ -51,6 +51,7 @@ export class TelemetryHub extends DurableObject {
         matches(token, this.env.THQ_EVENTS_AUTH_TOKEN),
         matches(token, this.env.THQ_TELEMETRY_AUTH_TOKEN),
         matches(token, this.env.THQ_OBSERVER_AUTH_TOKEN),
+        matches(request.headers.get("x-thq-events-token"), this.env.THQ_EVENTS_AUTH_TOKEN),
       ]);
       const body = await request.text();
       try {
