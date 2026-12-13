@@ -8,6 +8,8 @@ mod freeze;
 mod graphql;
 #[path = "../../src/imu_arrival.rs"]
 mod imu_arrival;
+#[path = "../../src/ride_labels.rs"]
+mod ride_labels;
 #[path = "../../src/ride_waveform.rs"]
 mod ride_waveform;
 #[path = "../../src/rows.rs"]
@@ -83,6 +85,7 @@ impl Api {
         events: bool,
         location: bool,
         observer: bool,
+        editor: bool,
     ) -> Result<Option<String>, JsError> {
         let Ok(request) = serde_json::from_str::<async_graphql::Request>(&request) else {
             return Ok(None);
@@ -93,6 +96,7 @@ impl Api {
                 can_send_events: events || location,
                 can_send_location: location,
                 can_read_events: observer,
+                can_edit_labels: observer && editor,
             }))
             .await;
         Ok(Some(serde_json::to_string(&response)?))

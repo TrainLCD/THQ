@@ -1,4 +1,4 @@
-"""Read-only THQ evidence lookup for a repository-aware assistant."""
+"""THQ ride evidence lookup and targeted label cancellation for a repository-aware assistant."""
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
@@ -14,7 +14,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def graphql(query, variables):
+def graphql(query, variables, *, edit=False):
     url = os.environ["THQ_GRAPHQL_URL"]
     address = urlsplit(url)
     if address.scheme != "https" and not (
@@ -22,8 +22,11 @@ def graphql(query, variables):
     ):
         raise ValueError("THQ_GRAPHQL_URL requires HTTPS or local HTTP")
     token = os.environ["THQ_OBSERVER_AUTH_TOKEN"]
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    if edit:
+        headers["X-THQ-Events-Token"] = os.environ["THQ_EVENTS_AUTH_TOKEN"]
     request = Request(url, data=json.dumps(dict(query=query, variables=variables)).encode(),
-                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+                      headers=headers)
     proxy = ProxyHandler({}) if address.scheme == "http" else ProxyHandler()
     with build_opener(proxy, NoRedirect).open(request, timeout=20) as response:
         result = json.load(response)
@@ -58,7 +61,22 @@ def main():
     evidence.add_argument("session_id")
     evidence.add_argument("--stop-comparison", action="store_true")
     evidence.add_argument("--imu-arrivals", action="store_true")
+    labels = modes.add_parser("labels")
+    labels.add_argument("session_id")
+    cancel = modes.add_parser("cancel-label")
+    cancel.add_argument("session_id")
+    cancel.add_argument("label_id")
     args = cli.parse_args()
+    if args.mode == "labels":
+        result = graphql("""query($s:String!) { rideLabels(sessionId:$s,includeDisabled:true) {
+            labelId visitId stationId stationName kind timestamp cancelled excluded visitRevision } }""", {"s":args.session_id})
+        return result
+    if args.mode == "cancel-label":
+        if not args.label_id.startswith("label/"):
+            cli.error("select an exact label ID from labels")
+        result = graphql("""mutation($s:String!,$target:String!) { editRideLabel(sessionId:$s,target:$target,
+            disabled:true,expectedRevision:0) }""", {"s":args.session_id,"target":args.label_id}, edit=True)
+        return result
     end = args.end or datetime.now(timezone.utc)
     start = args.start or end - timedelta(minutes=15)
     if not timedelta(0) < end - start <= timedelta(hours=24):
