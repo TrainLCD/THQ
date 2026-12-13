@@ -66,9 +66,11 @@ pub struct LocationFreezeRow {
     pub speed_before_gap: f64,
     pub lat_before_gap: f64,
     pub lon_before_gap: f64,
+    pub location_timestamp_ms_before_gap: Option<i64>,
     pub accuracy_before_gap: Option<f64>,
     pub lat_after_gap: f64,
     pub lon_after_gap: f64,
+    pub location_timestamp_ms_after_gap: Option<i64>,
     pub accuracy_after_gap: Option<f64>,
     pub speed_after_gap: Option<f64>,
     pub alive_event_count: i32,
@@ -158,11 +160,12 @@ WITH candidate_sessions AS (
 ),
 ordered AS (
   SELECT l.session_id, l.device, l.line_id, l.segment_id, l.from_station_id, l.to_station_id,
-         l.latitude, l.longitude, l.accuracy, l.speed, l.timestamp,
+         l.latitude, l.longitude, l.accuracy, l.location_timestamp_ms, l.speed, l.timestamp,
          l.app_version, l.platform, l.channel,
          LEAD(l.timestamp) OVER w AS next_timestamp,
          LEAD(l.latitude)  OVER w AS next_latitude,
          LEAD(l.longitude) OVER w AS next_longitude,
+         LEAD(l.location_timestamp_ms) OVER w AS next_location_timestamp_ms,
          LEAD(l.accuracy)  OVER w AS next_accuracy,
          LEAD(l.speed)     OVER w AS next_speed
   FROM location_logs l
@@ -233,9 +236,11 @@ SELECT f.session_id,
        f.latitude        AS lat_before_gap,
        f.longitude       AS lon_before_gap,
        f.accuracy        AS accuracy_before_gap,
+       f.location_timestamp_ms AS location_timestamp_ms_before_gap,
        f.next_latitude   AS lat_after_gap,
        f.next_longitude  AS lon_after_gap,
        f.next_accuracy   AS accuracy_after_gap,
+       f.next_location_timestamp_ms AS location_timestamp_ms_after_gap,
        f.next_speed      AS speed_after_gap,
        f.alive_event_count
 FROM freezes_alive f
@@ -524,6 +529,7 @@ mod tests {
             coords: OutgoingCoords {
                 latitude: lat,
                 longitude: LON0,
+                location_timestamp_ms: None,
                 accuracy: Some(5.0),
                 speed,
             },

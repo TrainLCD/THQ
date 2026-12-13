@@ -226,6 +226,7 @@ mutation {
       longitude: 139.7671
       accuracy: 10.0
       speed: 45.0
+      locationTimestampMs: 1705999880000  # optional OS fix time
     }
     timestamp: 1706000000000
     appVersion: "1.2.3"    # optional — same value as sendLogEvent
@@ -237,6 +238,8 @@ mutation {
   }
 }
 ```
+
+`coords.locationTimestampMs` records when the OS measured these coordinates, in Unix epoch milliseconds. The example fix predates the client event `timestamp` by two minutes. Select `coords { locationTimestampMs }` in `locations` to retrieve it. An omitted or null fix time stays null in history, including for older rows.
 
 `stationId` is only meaningful when `state` is `arrived` or `passing` and is ignored otherwise. `batteryLevel` (0.0–1.0) and `batteryState` (`unknown | unplugged | charging | full`) are optional.
 

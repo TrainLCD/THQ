@@ -360,6 +360,11 @@ pub struct OutgoingLocation {
 pub struct OutgoingCoords {
     pub latitude: f64,
     pub longitude: f64,
+    #[serde(
+        rename = "locationTimestampMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub location_timestamp_ms: Option<i64>,
     pub accuracy: Option<f64>,
     pub speed: Option<f64>,
 }
@@ -504,6 +509,7 @@ mod tests {
             coords: OutgoingCoords {
                 latitude: 1.0,
                 longitude: 2.0,
+                location_timestamp_ms: None,
                 accuracy: None,
                 speed: Some(3.0),
             },

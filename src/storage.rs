@@ -139,6 +139,11 @@ impl Storage {
         sqlx::query("ALTER TABLE location_logs ADD COLUMN IF NOT EXISTS platform TEXT;")
             .execute(pool)
             .await?;
+        sqlx::query(
+            "ALTER TABLE location_logs ADD COLUMN IF NOT EXISTS location_timestamp_ms BIGINT;",
+        )
+        .execute(pool)
+        .await?;
         sqlx::query("ALTER TABLE location_logs ADD COLUMN IF NOT EXISTS channel TEXT;")
             .execute(pool)
             .await?;
@@ -342,7 +347,7 @@ impl Storage {
         let ts = i64::try_from(loc.timestamp).unwrap_or(i64::MAX);
 
         sqlx::query(
-            "INSERT INTO location_logs (id, session_id, device, state, station_id, line_id, segment_id, from_station_id, to_station_id, latitude, longitude, accuracy, speed, timestamp, battery_level, battery_state, app_version, platform, channel) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO location_logs (id, session_id, device, state, station_id, line_id, segment_id, from_station_id, to_station_id, latitude, longitude, accuracy, speed, timestamp, battery_level, battery_state, app_version, platform, channel, location_timestamp_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) ON CONFLICT (id) DO NOTHING",
         )
         .bind(&loc.id)
         .bind(&loc.session_id)
@@ -363,6 +368,7 @@ impl Storage {
         .bind(&loc.app_version)
         .bind(loc.platform.map(|p| p.as_str()))
         .bind(loc.channel.map(|c| c.as_str()))
+        .bind(loc.coords.location_timestamp_ms)
         .execute(pool)
         .await
         .context("failed to insert location log")?;
@@ -698,7 +704,7 @@ impl Storage {
             r#"
             SELECT id, session_id, device, state, station_id, line_id,
                    segment_id, from_station_id, to_station_id,
-                   latitude, longitude, accuracy, speed,
+                   latitude, longitude, accuracy, speed, location_timestamp_ms,
                    timestamp, battery_level, battery_state,
                    app_version, platform, channel, recorded_at
             FROM location_logs

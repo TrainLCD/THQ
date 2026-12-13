@@ -160,6 +160,8 @@ pub struct InteractionEvent {
 pub struct Coords {
     pub latitude: f64,
     pub longitude: f64,
+    /// OS location fix time in Unix epoch milliseconds, when supplied by the client.
+    pub location_timestamp_ms: Option<i64>,
     /// Horizontal accuracy in meters.
     pub accuracy: Option<f64>,
     /// Speed in km/h.
@@ -993,6 +995,8 @@ pub struct SendInteractionEventPayload {
 pub struct CoordsInput {
     pub latitude: f64,
     pub longitude: f64,
+    /// OS location fix time in Unix epoch milliseconds, when supplied by the client.
+    pub location_timestamp_ms: Option<i64>,
     /// Horizontal accuracy in meters.
     pub accuracy: Option<f64>,
     /// Speed in km/h.
@@ -1327,6 +1331,13 @@ impl MutationRoot {
             return Err("sessionId must not be empty".into());
         }
 
+        if input
+            .coords
+            .location_timestamp_ms
+            .is_some_and(|ms| !(0..=9_007_199_254_740_991).contains(&ms))
+        {
+            return Err("locationTimestampMs must be a non-negative safe integer".into());
+        }
         if !input.coords.latitude.is_finite() || !input.coords.longitude.is_finite() {
             return Err("latitude/longitude must be finite numbers".into());
         }
@@ -1396,6 +1407,7 @@ impl MutationRoot {
             coords: OutgoingCoords {
                 latitude: input.coords.latitude,
                 longitude: input.coords.longitude,
+                location_timestamp_ms: input.coords.location_timestamp_ms,
                 accuracy: input.coords.accuracy,
                 speed,
             },
@@ -1558,6 +1570,7 @@ impl From<LocationEventRow> for LocationEvent {
             coords: Coords {
                 latitude: row.latitude,
                 longitude: row.longitude,
+                location_timestamp_ms: row.location_timestamp_ms,
                 accuracy: row.accuracy,
                 speed: row.speed,
             },
@@ -1614,12 +1627,14 @@ impl From<LocationFreezeRow> for LocationFreeze {
             coords_before_gap: Coords {
                 latitude: row.lat_before_gap,
                 longitude: row.lon_before_gap,
+                location_timestamp_ms: row.location_timestamp_ms_before_gap,
                 accuracy: row.accuracy_before_gap,
                 speed: Some(row.speed_before_gap),
             },
             coords_after_gap: Coords {
                 latitude: row.lat_after_gap,
                 longitude: row.lon_after_gap,
+                location_timestamp_ms: row.location_timestamp_ms_after_gap,
                 accuracy: row.accuracy_after_gap,
                 speed: row.speed_after_gap,
             },
@@ -2284,6 +2299,19 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&snapshot[0]).unwrap();
         assert_eq!(v["type"], "location_update");
         assert_eq!(v["coords"]["speed"], 50.0);
+        assert!(v["coords"].get("locationTimestampMs").is_none());
+    }
+
+    #[tokio::test]
+    async fn send_location_rejects_invalid_fix_times() {
+        let hub = Arc::new(TelemetryHub::new(10));
+        let schema = test_schema(hub.clone());
+        for value in ["-1", "1.5", "9007199254740992"] {
+            let mutation = location_mutation("moving", &format!(", locationTimestampMs: {value}"));
+            let response = schema.execute(request(&mutation, TELEMETRY)).await;
+            assert!(!response.errors.is_empty(), "{value}");
+        }
+        assert!(hub.snapshot().await.is_empty());
     }
 
     #[tokio::test]

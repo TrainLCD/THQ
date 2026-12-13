@@ -55,9 +55,16 @@ test(
       await rm(state, { recursive: true, force: true });
     });
     const db = await mf.getD1Database("DB");
+    const legacySession = crypto.randomUUID();
     for (const name of (await readdir("migrations"))
       .filter((name) => name.endsWith(".sql"))
       .sort()) {
+      if (name === "0009_location_timestamp.sql") {
+        await db.prepare(`INSERT INTO location_logs
+          (id, session_id, device, state, line_id, latitude, longitude, timestamp)
+          VALUES (?, ?, 'legacy', 'moving', 1, 35, 139, 1706000000000)`)
+          .bind(legacySession, legacySession).run();
+      }
       const migration = await readFile(path.join("migrations", name), "utf8");
       await db.batch(
         migration
@@ -95,6 +102,10 @@ test(
       assert.equal(res.status, 200, body);
       return JSON.parse(body);
     };
+    const legacy = await gql(`{locations(sessionId:"${legacySession}") {timestamp coords {locationTimestampMs}}}`, "observer");
+    assert.deepEqual(legacy.data.locations, [
+      { timestamp: 1706000000000, coords: { locationTimestampMs: null } },
+    ]);
     await checkRideWaveforms(gql);
     if (process.env.THQ_REFERENCE_URL)
       await checkRideWaveforms((query, token) => gql(query, token, true));
@@ -115,8 +126,9 @@ test(
       station,
       accuracy,
       version = "",
+      fixTime,
     ) => `mutation {sendLocation(input: { sessionId:"${ride}",device:"${ride}",state:arrived,
-    ${version} stationId:${station}, lineId:1002,coords:{latitude:35,longitude:139,speed:90,accuracy:${accuracy}},timestamp:${ts}}){sessionId}}`;
+    ${version} stationId:${station}, lineId:1002,coords:{latitude:35,longitude:139,speed:90,accuracy:${accuracy}${fixTime === undefined ? "" : ",locationTimestampMs:" + fixTime}},timestamp:${ts}}){sessionId}}`;
     const interaction = `mutation {sendInteractionEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,
     channel:canary,eventName:"check",properties:{ok:true},timestamp:${time + 2000}}){sessionId}}`;
     const log = `mutation {sendLogEvent(input:{sessionId:"${ride}",appVersion:"canary-test",platform:ios,channel:canary,
@@ -138,14 +150,17 @@ test(
       if (process.env.THQ_REFERENCE_URL)
         assert.equal((await gql(query, token, true)).errors, undefined);
     }
-    await ingest(location(time, 100201, 10), "telemetry");
+    await ingest(location(time, 100201, 10, "", time - 120000), "telemetry");
     const { webSocket: socket } = await socketResponse("observer");
     socket.accept();
     const next = () =>
       once(socket, "message").then(([m]) => JSON.parse(m.data));
     const snapshot = next();
     socket.send(JSON.stringify({ type: "subscribe" }));
-    assert.equal((await snapshot).type, "location_update");
+    const replay = await snapshot;
+    assert.equal(replay.type, "location_update");
+    assert.equal(replay.timestamp, time);
+    assert.equal(replay.coords.locationTimestampMs, time - 120000);
     const live = next();
     await ingest(log, "events");
     assert.equal((await live).log.message, "alive");
@@ -170,24 +185,30 @@ test(
     );
     const filter = `{from:"${from}",to:"${to}",sessionId:"${ride}"}`;
     const query = `{
-    locations(sessionId:"${ride}") {segmentId timestamp coords { accuracy }}
+    locations(sessionId:"${ride}") {segmentId timestamp coords { accuracy locationTimestampMs }}
     interactionEvents(sessionId:"${ride}") {properties}
     logEvents(sessionId:"${ride}") {message}
     accuracyByLine(lineId:"1002",from:"${from}",to:"${to}",bucketSize:hour) {buckets {bucketStart bucketEnd p90Accuracy avgAccuracy sampleCount}}
-    locationFreezes(filter:${filter}) {gapMs aliveEventCount appVersion}
+    locationFreezes(filter:${filter}) {gapMs aliveEventCount appVersion coordsBeforeGap {locationTimestampMs} coordsAfterGap {locationTimestampMs}}
     locationFreezeSessions(filter:${filter}) {lineIds freezeCount locationCount maxGapMs}
     locationFreezeSummary(filter:${filter}) {freezeCount sessionCount locationCount}
   }`;
     const result = await gql(query, "observer");
     assert.equal(result.errors, undefined, JSON.stringify(result.errors));
     const data = result.data;
+    assert.deepEqual(data.locations.map(row => [row.timestamp, row.coords.locationTimestampMs]), [
+      [time + 71000, null],
+      [time + 70000, null],
+      [time, time - 120000],
+    ]);
     assert.equal(data.locations[0].segmentId, "1002:100202:100203");
     assert.equal(data.locations[1].segmentId, "1002:100201:100202");
     assert.deepEqual(data.interactionEvents, [{ properties: { ok: true } }]);
     assert.deepEqual(data.logEvents, [{ message: "alive" }]);
     assert.equal(data.accuracyByLine.buckets[0].p90Accuracy, 46);
     assert.deepEqual(data.locationFreezes, [
-      { gapMs: 70000, aliveEventCount: 2, appVersion: "canary-test" },
+      { gapMs: 70000, aliveEventCount: 2, appVersion: "canary-test",
+        coordsBeforeGap: { locationTimestampMs: time - 120000 }, coordsAfterGap: { locationTimestampMs: null } },
     ]);
     assert.deepEqual(data.locationFreezeSessions, [
       { lineIds: [1002], freezeCount: 0, locationCount: 1, maxGapMs: null },
@@ -227,7 +248,7 @@ test(
     assert.equal(deliveries.length, 5);
     const locationTime = Date.parse("2026-12-04T23:56:30Z");
     const loc = await gql(`mutation {sendLocation(input: {sessionId:"${imuSession}",device:"test",state:arrived,
-      stationId:123,lineId:1002,coords:{latitude:35,longitude:139},timestamp:${locationTime}}){sessionId}}`, "telemetry");
+      stationId:123,lineId:1002,coords:{latitude:35,longitude:139,locationTimestampMs:${locationTime - 120000}},timestamp:${locationTime}}){sessionId}}`, "telemetry");
     assert.equal(loc.errors, undefined, JSON.stringify(loc));
     const { stdout } = await promisify(execFile)("python3", [
       "../scripts/investigate-ride.py",
@@ -243,6 +264,7 @@ test(
     const timeline = JSON.parse(stdout).timeline;
     const locIndex = timeline.findIndex((row) => row.stream === "locations");
     assert.ok(locIndex > 0 && locIndex < timeline.length - 1);
+    assert.equal(timeline[locIndex].coords.locationTimestampMs, locationTime - 120000);
     const imuHistory = timeline.filter(
       (row) => row.stream === "imuArrivalDecisions"
     );

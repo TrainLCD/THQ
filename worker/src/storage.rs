@@ -30,7 +30,7 @@ impl Storage {
     }
 
     pub async fn store_location(&self, loc: &OutgoingLocation) -> anyhow::Result<()> {
-        self.rows::<Value>(r#"INSERT INTO location_logs (id, session_id, device, state, station_id, line_id, segment_id, from_station_id, to_station_id, latitude, longitude, accuracy, speed, timestamp, battery_level, battery_state, app_version, platform, channel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) ON CONFLICT (id) DO NOTHING"#, json!([
+        self.rows::<Value>(r#"INSERT INTO location_logs (id, session_id, device, state, station_id, line_id, segment_id, from_station_id, to_station_id, latitude, longitude, accuracy, speed, timestamp, battery_level, battery_state, app_version, platform, channel, location_timestamp_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) ON CONFLICT (id) DO NOTHING"#, json!([
             &loc.id,
             &loc.session_id,
             &loc.device,
@@ -49,7 +49,8 @@ impl Storage {
             loc.battery_state,
             &loc.app_version,
             loc.platform.map(|p| p.as_str()),
-            loc.channel.map(|c| c.as_str())
+            loc.channel.map(|c| c.as_str()),
+            loc.coords.location_timestamp_ms
         ])).await.map(|_| ())
     }
 
@@ -150,7 +151,7 @@ impl Storage {
         self.rows(
             r#"SELECT id, session_id, device, state, station_id, line_id,
                    segment_id, from_station_id, to_station_id,
-                   latitude, longitude, accuracy, speed,
+                   latitude, longitude, accuracy, speed, location_timestamp_ms,
                    timestamp, battery_level, battery_state,
                    app_version, platform, channel, recorded_at
             FROM location_logs

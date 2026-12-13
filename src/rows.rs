@@ -76,6 +76,7 @@ pub struct LocationEventRow {
     pub latitude: f64,
     pub longitude: f64,
     pub accuracy: Option<f64>,
+    pub location_timestamp_ms: Option<i64>,
     pub speed: Option<f64>,
     pub timestamp: i64,
     pub battery_level: Option<f64>,
