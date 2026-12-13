@@ -61,4 +61,26 @@ export async function checkRideLabels(gql, cancelViaAgent) {
   assert.equal(after.visitId,before.visitId);
   assert.equal((await edit(after.visitId,false,1)).data?.editRideLabel,true);
   assert.ok(!(await list()).some((label)=>label.labelId===after.labelId));
+  // The legacy departure was excluded before the matching arrival reached THQ.
+  await mark(12000, 12, "actual_departure", "", '"42"');
+  const early = (await list()).at(-1);
+  assert.equal((await edit(early.visitId, true, 0)).data?.editRideLabel, true);
+  await mark(11000, 11, "actual_arrival", "", 42);
+  const pair = (await list(true)).slice(-2);
+  assert.ok(pair.every((row) => row.visitId === early.visitId && row.excluded));
+  assert.equal((await edit(early.visitId, false, 1)).data?.editRideLabel, true);
+  assert.equal((await list()).at(-1).labelId, early.labelId);
+
+  // A device cancellation targets the original comparison key before the tap arrives.
+  const comparison = await gql(`mutation{sendStopComparison(input:{sessionId:"${session}",segmentIndex:2,fromStationId:42,toStationId:43,
+    appVersion:"test",platform:ios,osVersion:"test",withMagnetic:[],withoutMagnetic:[],magneticMissing:false,magneticFallback:false,
+    departureMs:12000,arrivalMs:15000})}`, "telemetry");
+  assert.equal(comparison.data?.sendStopComparison, true);
+  const fallback = (await list()).at(-1);
+  assert.ok(fallback.labelId.startsWith("label/comparison-"));
+  await mark(16000, 16, "cancel_actual", `targetLabelId:"${fallback.labelId}"`);
+  await mark(15000, 15, "actual_arrival", "", '"43"');
+  assert.equal((await list(true)).at(-1).cancelled, true);
+  assert.equal((await list()).at(-1).labelId, early.labelId);
+  assert.equal((await summary()).targetArrivals, 0);
 }

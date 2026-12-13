@@ -35,14 +35,18 @@ WITH observations AS NOT MATERIALIZED (
              AND previous_station=station_id THEN previous_visit END, key) AS visit_id
     FROM neighbors
 ), visits AS (
-    SELECT v.*, COALESCE(MAX(earlier.target) OVER (PARTITION BY v.session_id,v.visit_id),v.visit_id) AS edit_visit_id
+    -- A departure edited before its arrival can later acquire the arrival's visit key.
+    SELECT v.*, COALESCE(MAX(original.target) OVER visit_group,
+                         MAX(earlier.target) OVER visit_group, v.visit_id) AS edit_visit_id
     FROM inferred_visits v
+    LEFT JOIN ride_label_edits original ON original.session_id=v.session_id AND original.target='visit/' || v.key
     LEFT JOIN ride_label_edits earlier ON earlier.session_id=v.session_id AND earlier.target='visit/' || v.comparison_key
+    WINDOW visit_group AS (PARTITION BY v.session_id,v.visit_id)
 )
 SELECT v.session_id, v.label_id, v.edit_visit_id AS visit_id, v.station_id, v.station_name, v.kind, v.timestamp, v.sequence,
     CASE WHEN c.target IS NOT NULL OR fallback.target IS NOT NULL OR EXISTS (
         SELECT 1 FROM ride_label_source undo WHERE undo.session_id=v.session_id
-        AND undo.kind='cancel_actual' AND undo.target=v.label_id
+        AND undo.kind='cancel_actual' AND undo.target IN (v.label_id,'label/' || v.comparison_key)
     ) THEN 1 ELSE 0 END AS cancelled,
     COALESCE(e.disabled,0) AS excluded, COALESCE(e.revision,0) AS visit_revision
 FROM visits v
