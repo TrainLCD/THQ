@@ -636,3 +636,59 @@ range. `STABLE` and `VARIABLE` describe pressure variation. `WARMING` means
 the window is incomplete, `STALE` means the last sample has expired, and
 `MISSING` has no measured sample. Older events can omit the entire object.
 Use the decision outcome and hold reason to trace the arrival.
+
+### 乗車案内の性能と履歴
+
+[MobileApp の計測手順](https://github.com/TrainLCD/MobileApp/blob/dev/docs/ride-guidance.md#乗車ごとの性能を照合する)に沿って記録した鉄道・バスの案内を調べます。
+先に THQ を更新し、次に計測対応のアプリを使います。DB の変更は不要です。
+`sendInteractionEvent` で `ride_guidance` の [v1 形式](https://github.com/TrainLCD/THQ/issues/58) を受け付けます。
+`ride_observation` は旧版のままでも送れます。権限と購読方法は既存の操作イベントと共通です。
+送信成功後は履歴を再取得して保存を確認してください。
+
+閲覧用の環境変数 `THQ_GRAPHQL_URL` と `THQ_OBSERVER_AUTH_TOKEN` を設定します。
+`sessions` で調べたセッション ID を `SESSION_ID` に指定します。
+結果には端末の情報や乗車時刻が含まれます。生の出力は公開しないでください。
+
+```bash
+python3 scripts/investigate-ride.py --from 2026-01-01T00:00:00Z --to 2026-01-01T00:02:00Z guidance "$SESSION_ID"
+python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
+```
+
+時刻を省略すると直近 15 分、`--whole-session` ではセッション全体を取得します。
+端末時刻を使い、開始時刻を含め、終了時刻を除きます。
+`interactionEvents` をイベント名ごとに取得し、2,000 件に達した時間帯だけを二分します。
+1 ミリ秒で上限に達するか GraphQL エラーがあれば `retrievalComplete=false` です。
+`errors` で対象の系列と範囲を確認してください。取得できた分だけで正常終了や出力の欠落を断定できません。
+
+次は架空の結果からの抜粋です。切り替え前の区間で依頼した音声が、切り替え後に始まった例です。
+
+```json
+{
+  "retrievalComplete": true,
+  "runs": [{
+    "runId": "run-1", "start": "seen", "end": "final", "complete": true,
+    "internalGaps": [],
+    "events": [
+      {"processCpuPercent": 3, "properties": {"sequence": 1, "kind": "summary", "windowIndex": 1, "mode": "rust", "durationMs": 60000, "processCpuMs": 1800, "final": false}},
+      {"properties": {"sequence": 2, "kind": "switch", "windowIndex": 1, "fromMode": "rust", "toMode": "typescript", "reason": "manual", "op": null}},
+      {"processCpuPercent": null, "properties": {"sequence": 3, "kind": "summary", "windowIndex": 2, "mode": "typescript", "final": true}}
+    ]
+  }],
+  "latencies": [{"runId": "run-1", "windowIndex": 1, "mode": "rust", "kind": "speech", "trigger": "gps", "samplesMs": [310], "p95Ms": 310}],
+  "retries": {"metrics": 1, "observations": 0},
+  "conflicts": []
+}
+```
+
+- `runs[].events` は計測ごとに連番で並びます。`observations` は端末時刻、同時刻なら観測の連番で並びます。系列間で連番を比較しません。
+- 同一セッションで性能は runId と sequence、観測は sequence で再送をまとめます。サーバーの id と recordedAt 以外が異なる場合は全候補を `conflicts` に残し、集計から外します。キーが欠けた行は `unkeyed` に残します。
+- `internalGaps` は前後に記録がある欠番の範囲です。両端を含みます。期間指定で開始・終了が見えない場合は `outsideOrMissing`、全期間で最終集計がない場合は `unconfirmed` です。
+- 案内元は同一セッションの runId と windowIndex が一致する live の区間から求めます。一意に結び付かない場合は null です。乗車は rideId、経路は routeRevision、再訪は visitOrder で確認します。音声は requestedVisitOrder も照合してください。
+- `latencies` は入力の種類と出力別に、端末内の遅延をミリ秒で示します。欠測は null です。記録がない場合も通知や音声を 0 件とみなしません。区間別の判定時間の p95 を平均して全体の p95 には使いません。
+- `replayComparisons` は同一セッション・同一 inputSetId の単独再生だけを組にします。件数が一致するか countsMatch で確認します。compare は両実装を動かすため、単独実行の性能比較から外します。
+- CPU 使用率はプロセスの CPU 時間を経過時間で割って 100 を掛けます。1 コアで 100% です。経過時間が 0 または CPU 時間が欠測なら null です。`energy` は mWh と mAh、対象、測定方法ごとに分けます。アプリ全体の比較には同条件の app 同士を使います。
+
+フリーズ判定では性能イベントもアプリの稼働記録に含みます。
+[比較テスト](worker/test/ride-guidance.js)では直前速度 90 km/h、測位間隔 70 秒を固定しました。
+空白中の性能イベントを 0 件から 1 件にすると、既定条件での検出は PostgreSQL と Worker ともに 0 件から 1 件に増えます。
+測位の間隔は変わりません。ビルド間の差を調べる際は `requireAppAlive=false` の結果と測位履歴も照合してください。

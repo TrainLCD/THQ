@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+export async function checkGuidance(url) {
+  const endpoint = new URL("/graphql", url).href;
+  const gql = async (query, variables, token = "telemetry") => {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    return res.json();
+  };
+  const send = "mutation($input:InteractionEventInput!){sendInteractionEvent(input:$input){sessionId}}";
+  const t = Date.UTC(2026, 0, 3);
+  for (const platform of ["ios", "android"]) {
+    const sessionId = crypto.randomUUID();
+    const put = async (properties, eventName = "ride_guidance", timestamp = t + 1) => {
+      const input = { sessionId, platform, appVersion: "1(2)", channel: "canary",
+        eventName, timestamp, properties };
+      const result = await gql(send, { input });
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.equal(result.data.sendInteractionEvent.sessionId, sessionId);
+    };
+    // Identical location history, with and without a single guidance event in the gap.
+    for (const ts of [t, t + 70000]) {
+      const result = await gql(`mutation {sendLocation(input:{sessionId:"${sessionId}",
+        device:"${sessionId}",state:moving,stationId:100201,lineId:1002,timestamp:${ts},
+        coords:{latitude:35,longitude:139,speed:90,accuracy:5}}){sessionId}}`);
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    }
+    const freezes = async () => {
+      const result = await gql(`{locationFreezes(filter:{sessionId:"${sessionId}",
+        from:"2026-01-03T00:00:00Z",to:"2026-01-03T01:00:00Z"}){gapMs aliveEventCount}}`, {}, "observer");
+      return result.data.locationFreezes;
+    };
+    assert.deepEqual(await freezes(), []);
+    const common = { version: 1, rideId: 1, routeRevision: 1, visitOrder: 0,
+      transport: "rail", runId: "rail", sequence: 1, windowIndex: 1, osVersion: null };
+    const summary = { ...common, kind: "summary", source: "live", mode: "rust",
+      startedAtMs: t, durationMs: 1, inputSetId: null, events: 1, queries: 0, notices: 1,
+      totalMs: 0.1, p95Ms: 0.1, processCpuMs: 0, jsCpuMs: null, energyValue: null,
+      energyUnit: null, energyScope: null, energyMethod: null, final: true };
+    await put(summary);
+    assert.deepEqual(await freezes(), [{ gapMs: 70000, aliveEventCount: 1 }]);
+    const output = { kind: "notification", stationId: 2, sequence: 1, runId: "rail",
+      rideId: 1, visitOrder: 0, windowIndex: 1, trigger: "gps", latencyMs: 0 };
+    await put(output, "ride_observation");
+    await put({ kind: "display", sequence: 2 }, "ride_observation");
+    for (const [index, reason] of ["manual", "bridge_error", "mismatch"].entries()) {
+      const runId = "bus-" + index;
+      const rideId = index + 2;
+      const context = { ...common, transport: "bus", rideId, runId };
+      const fromMode = reason === "mismatch" ? "compare" : "rust";
+      // Out of order delivery with a retry and delayed speech from the earlier visit.
+      await put({ ...summary, ...context, sequence: 3, windowIndex: 2, mode: "typescript" });
+      await put({ ...context, kind: "switch", fromMode, toMode: "typescript",
+        reason, sequence: 2, op: reason === "manual" ? null : "fix" });
+      for (let i = 0; i < 2; ++i)
+        await put({ ...summary, ...context, mode: fromMode, final: false });
+      await put({ ...output, rideId, runId, kind: "speech", latencyMs: 35,
+        requestedVisitOrder: 0, visitOrder: 2, sequence: 3 + index }, "ride_observation", t + 36);
+    }
+    const { stdout } = await promisify(execFile)("python3",
+      ["-B", "../scripts/investigate-ride.py", "guidance", sessionId, "--whole-session"],
+      { env: { ...process.env, THQ_GRAPHQL_URL: endpoint, THQ_OBSERVER_AUTH_TOKEN: "observer" } });
+    const report = JSON.parse(stdout);
+    assert.equal(report.retrievalComplete, true, stdout);
+    assert.equal(report.retries.metrics, 3);
+    assert.equal(report.runs.length, 4);
+    assert.ok(report.runs.every(run => run.complete));
+    assert.deepEqual(report.observations.map(o => o.mode), ["rust", null, "rust", "rust", "compare"]);
+    assert.equal(report.runs.find(r => r.runId === "rail").events[0].processCpuPercent, 0);
+    const labels = await gql(`{rideLabels(sessionId:"${sessionId}"){labelId}}`, {}, "observer");
+    assert.deepEqual(labels.data.rideLabels, []);
+  }
+}

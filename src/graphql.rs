@@ -1257,6 +1257,7 @@ impl MutationRoot {
         if input.event_name.trim().is_empty() {
             return Err("eventName must not be empty".into());
         }
+        crate::ride_guidance::validate(&input.event_name, input.properties.as_ref())?;
 
         let hub = ctx
             .data::<Arc<TelemetryHub>>()
