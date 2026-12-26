@@ -171,10 +171,12 @@ def analyze(metrics, observations, whole=False):
         if row["mode"]:
             timings[(*key, p["kind"], p.get("trigger"))].append(p.get("latencyMs"))
 
-    return dict(runs=runs, observations=observations,
-                observationGaps=[dict(sessionId=s,
-                                      internalGaps=gaps(received_sequences(rows, disputed_observations[s])))
-                                 for s, rows in by_session.items()],
+    observation_gaps = []
+    for session in sorted(by_session.keys() | disputed_observations.keys()):
+        received = received_sequences(by_session[session], disputed_observations[session])
+        observation_gaps.append(dict(sessionId=session, internalGaps=gaps(received)))
+
+    return dict(runs=runs, observations=observations, observationGaps=observation_gaps,
                 latencies=list(latency_groups(timings, windows)),
                 energy=[dict(sessionId=s, unit=u, scope=c, method=m, measurements=values)
                         for (s, u, c, m), values in energy.items()],

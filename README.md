@@ -639,7 +639,7 @@ Use the decision outcome and hold reason to trace the arrival.
 
 ### 乗車案内の性能と履歴
 
-[MobileApp の計測手順](https://github.com/TrainLCD/MobileApp/blob/dev/docs/ride-guidance.md#乗車ごとの性能を照合する)に沿って記録した鉄道・バスの案内を調べます。
+[MobileApp の計測手順](https://github.com/TrainLCD/MobileApp/blob/48ad1a1c262e7dec61242f22f315b6cd5c383dad/docs/ride-guidance.md#乗車ごとの性能を照合する)に沿って記録した鉄道・バスの案内を調べます。
 先に THQ を更新し、次に計測対応のアプリを使います。DB の変更は不要です。
 `sendInteractionEvent` で `ride_guidance` の [v1 形式](https://github.com/TrainLCD/THQ/issues/58) を受け付けます。
 `ride_observation` は旧版のままでも送れます。権限と購読方法は既存の操作イベントと共通です。
@@ -683,7 +683,9 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 - `runs[].events` は計測ごとに連番で並びます。`observations` は端末時刻、同時刻なら観測の連番で並びます。系列間で連番を比較しません。
 - 同一セッションで性能は runId と sequence、観測は sequence で再送をまとめます。サーバーの id と recordedAt 以外が異なる場合は全候補を `conflicts` に残し、集計から外します。キーが欠けた行は `unkeyed` に残します。
 - `internalGaps` は前後に記録がある欠番の範囲です。両端を含みます。内容が競合した連番も受信済みとして数え、計測ごとに `disputedSequences` に記載します。全件が競合した場合も、`events` が空の計測として残します。
-- 連番 1 を受信していれば、内容が競合していても `start` は `seen` です。受信した最大の連番で最終集計を一意に確認できた場合だけ、`end` は `final` です。終了を確認できない場合は全期間なら `unconfirmed`、期間指定なら `outsideOrMissing` です。競合がある計測は `complete=false` です。
+- 観測の欠番はセッションごとに `observationGaps` に示します。すべての観測が競合していても、連番 1 と 3 を受信し、2 がなければ `internalGaps` は `[[2, 2]]` です。
+- 連番 1 を受信していれば、内容が競合していても `start` は `seen` です。受信した最大の連番で最終集計を一意に確認できた場合だけ、`end` は `final` です。競合がある計測は `complete=false` です。
+- 終了を確認できない場合、全期間をエラーなく取得できたときは `end` が `unconfirmed` になります。期間を指定したときや、全期間を指定しても取得エラーがあったときは `outsideOrMissing` です。取得エラーがあれば `retrievalComplete=false` です。
 - 案内元は同一セッションの runId と windowIndex が一致する live の区間から求めます。一意に結び付かない場合は null です。乗車は rideId、経路は routeRevision、再訪は visitOrder で確認します。音声は requestedVisitOrder も照合してください。
 - `latencies` は入力の種類と出力別に、端末内の遅延をミリ秒で示します。欠測は null です。記録がない場合も通知や音声を 0 件とみなしません。区間別の判定時間の p95 を平均して全体の p95 には使いません。
 - `replayComparisons` は同一セッション・同一 inputSetId の単独再生だけを組にします。件数が一致するか countsMatch で確認します。compare は両実装を動かすため、単独実行の性能比較から外します。

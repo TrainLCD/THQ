@@ -46,6 +46,24 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(run["disputedSequences"], [2])
         self.assertEqual((run["start"], run["end"]), ("seen", "final"))
 
+    def test_only_disputed_observations_still_bound_a_gap(self):
+        rows = [output(i, stationId=station) for i in (3, 1) for station in (10, 20)]
+        report = analyze([], rows)
+        self.assertEqual(report["observationGaps"], [{"sessionId": "s", "internalGaps": [[2, 2]]}])
+        self.assertEqual(report["observations"], [])
+        self.assertEqual(len(report["conflicts"]), 2)
+
+    def test_partial_whole_session_does_not_claim_missing_endpoints(self):
+        def graphql(query, args):
+            if args["name"] == "ride_observation":
+                raise ValueError("partial error")
+            return {"rows": [metric(2, final=False)]}
+        report = investigate(graphql, "s", EPOCH, EPOCH, True)
+        self.assertFalse(report["retrievalComplete"])
+        run, = report["runs"]
+        self.assertEqual((run["start"], run["end"]), ("outsideOrMissing", "outsideOrMissing"))
+        self.assertFalse(run["complete"])
+
     def test_disputed_first_sequence_was_received(self):
         rows = [metric(2), metric(1, final=False), metric(1, final=False, mode="typescript")]
         for whole in (True, False):
