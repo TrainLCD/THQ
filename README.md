@@ -643,7 +643,9 @@ Use the decision outcome and hold reason to trace the arrival.
 先に THQ を更新し、次に計測対応のアプリを使います。DB の変更は不要です。
 `sendInteractionEvent` で `ride_guidance` の [v1 形式](https://github.com/TrainLCD/THQ/issues/58) を受け付けます。
 `ride_observation` は旧版のままでも送れます。権限と購読方法は既存の操作イベントと共通です。
-送信成功後は履歴を再取得して保存を確認してください。
+PostgreSQL を設定した場合と Worker 版では、この 2 種類のイベントを保存してから購読者に配信します。
+保存に失敗した場合は配信せず、GraphQL エラーを返します。
+PostgreSQL を設定せずにサーバーを起動した場合は配信のみ行い、履歴には残りません。
 
 閲覧用の環境変数 `THQ_GRAPHQL_URL` と `THQ_OBSERVER_AUTH_TOKEN` を設定します。
 `sessions` で調べたセッション ID を `SESSION_ID` に指定します。

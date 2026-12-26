@@ -17,6 +17,14 @@ pub struct Storage {
 }
 
 impl Storage {
+    #[cfg(test)]
+    pub(crate) async fn with_closed_pool() -> Self {
+        // Exercise a failed write without connecting to or closing a shared test database.
+        let pool = PgPoolOptions::new().connect_lazy_with(Default::default());
+        pool.close().await;
+        Self { pool: Some(pool) }
+    }
+
     pub async fn connect(database_url: Option<String>) -> anyhow::Result<Self> {
         let Some(url) = database_url else {
             return Ok(Self { pool: None });

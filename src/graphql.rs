@@ -1204,8 +1204,8 @@ impl MutationRoot {
     /// Records a named user interaction for telemetry consumers and history queries.
     ///
     /// The interaction requires event-sending authorization. Empty session IDs, app
-    /// versions, and event names are rejected. The event is broadcast to subscribers
-    /// and stored when persistence succeeds.
+    /// versions, and event names are rejected. With storage enabled, ride observations
+    /// and guidance events are published and acknowledged only after a successful write.
     ///
     /// # Examples
     ///
@@ -1279,8 +1279,24 @@ impl MutationRoot {
         };
 
         let serialized = serde_json::to_string(&OutgoingMessage::Interaction(event.clone()))?;
-        hub.deliver(serialized, storage.store_interaction(&event))
-            .await?;
+        let persist = storage.store_interaction(&event);
+        #[cfg(target_arch = "wasm32")]
+        hub.deliver(serialized, persist).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(
+            event.event_name.as_str(),
+            "ride_observation" | "ride_guidance"
+        ) {
+            // MobileApp retries these events on a failed acknowledgement. Do not
+            // broadcast a failed write and then publish the retry a second time.
+            persist.await.map_err(|err| {
+                tracing::error!(?err, "failed to persist ride event");
+                async_graphql::Error::new("failed to persist ride event")
+            })?;
+            hub.broadcast(serialized).await;
+        } else {
+            hub.deliver(serialized, persist).await?;
+        }
 
         Ok(SendInteractionEventPayload {
             session_id: event.session_id,
@@ -2132,6 +2148,51 @@ mod tests {
         assert_eq!(v["app_version"], "1.2.3");
         assert_eq!(v["platform"], "ios");
         assert_eq!(v["channel"], "production");
+    }
+
+    #[tokio::test]
+    async fn ride_events_require_a_successful_write_when_storage_is_configured() {
+        let hub = Arc::new(TelemetryHub::new(10));
+        let schema = build_schema(
+            Storage::with_closed_pool().await,
+            hub.clone(),
+            SegmentEstimator::new(LineTopology::empty()),
+        );
+        let send = |name: &str, properties: &str| {
+            request(
+                &format!(
+                    r#"mutation {{
+                        sendInteractionEvent(input: {{
+                            sessionId: "ride", appVersion: "1", platform: ios,
+                            channel: canary, timestamp: 1, eventName: "{name}",
+                            properties: {properties}
+                        }}) {{ sessionId }}
+                    }}"#
+                ),
+                TELEMETRY,
+            )
+        };
+        let change = r#"{version:1, kind:"switch", rideId:1, routeRevision:1,
+            visitOrder:0, osVersion:null, transport:"rail", runId:"r", sequence:2,
+            windowIndex:1, fromMode:"rust", toMode:"typescript", reason:"manual", op:null}"#;
+        for (name, properties) in [
+            ("ride_observation", r#"{kind:"display", sequence:1}"#),
+            ("ride_guidance", change),
+        ] {
+            let resp = schema.execute(send(name, properties)).await;
+            assert_eq!(resp.errors.len(), 1, "{name}");
+            assert_eq!(resp.errors[0].message, "failed to persist ride event");
+            assert!(hub.snapshot().await.is_empty());
+        }
+
+        let resp = schema.execute(send("tab_change", r#"{tab:"map"}"#)).await;
+        assert!(resp.errors.is_empty());
+        assert_eq!(hub.snapshot().await.len(), 1);
+
+        let live_only = test_schema(hub.clone());
+        let resp = live_only.execute(send("ride_guidance", change)).await;
+        assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+        assert_eq!(hub.snapshot().await.len(), 2);
     }
 
     #[tokio::test]
