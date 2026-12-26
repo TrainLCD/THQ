@@ -1,3 +1,4 @@
+import { checkGuidance } from "./ride-guidance.js";
 import { checkRideLabels } from "./ride-labels.js";
 import { checkRideWaveforms } from "./ride-waveforms.js";
 import { checkImuDecisions } from "./imu-arrival.js";
@@ -216,6 +217,8 @@ test(
     ]);
     if (process.env.THQ_REFERENCE_URL)
       assert.deepEqual(data, (await gql(query, "observer", true)).data);
+    await checkGuidance(await mf.ready);
+    if (process.env.THQ_REFERENCE_URL) await checkGuidance(process.env.THQ_REFERENCE_URL);
     const hookRide = crypto.randomUUID();
     const hookLog = log.replace(ride, hookRide);
     assert.equal((await gql(hookLog, "events")).errors, undefined);

@@ -1,14 +1,15 @@
-mod ride_labels;
-mod ride_waveform;
-mod rows;
 mod config;
 mod domain;
 mod freeze;
 mod graphql;
+mod imu_arrival;
+mod ride_guidance;
+mod ride_labels;
+mod ride_waveform;
+mod rows;
 mod segment;
 mod server;
 mod state;
-mod imu_arrival;
 mod stop_comparison;
 mod storage;
 

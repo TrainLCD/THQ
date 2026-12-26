@@ -8,6 +8,8 @@ mod freeze;
 mod graphql;
 #[path = "../../src/imu_arrival.rs"]
 mod imu_arrival;
+#[path = "../../src/ride_guidance.rs"]
+mod ride_guidance;
 #[path = "../../src/ride_labels.rs"]
 mod ride_labels;
 #[path = "../../src/ride_waveform.rs"]

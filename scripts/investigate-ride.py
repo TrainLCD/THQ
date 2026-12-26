@@ -61,6 +61,9 @@ def main():
     evidence.add_argument("session_id")
     evidence.add_argument("--stop-comparison", action="store_true")
     evidence.add_argument("--imu-arrivals", action="store_true")
+    guidance = modes.add_parser("guidance")
+    guidance.add_argument("session_id")
+    guidance.add_argument("--whole-session", action="store_true")
     labels = modes.add_parser("labels")
     labels.add_argument("session_id")
     cancel = modes.add_parser("cancel-label")
@@ -81,6 +84,11 @@ def main():
     start = args.start or end - timedelta(minutes=15)
     if not timedelta(0) < end - start <= timedelta(hours=24):
         cli.error("choose a positive window up to 24 hours")
+    if args.mode == "guidance":
+        from ride_guidance import investigate
+        if args.whole_session and (args.start or args.end):
+            cli.error("--whole-session cannot be combined with --from or --to")
+        return investigate(graphql, args.session_id, start, end, args.whole_session)
     window = {"from": start.isoformat(), "to": end.isoformat()}
     if args.mode == "sessions":
         filters = dict(device=args.device, lineId=args.line_id, appVersion=args.app_version)
