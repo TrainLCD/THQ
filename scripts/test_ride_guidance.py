@@ -44,6 +44,36 @@ class GuidanceTests(unittest.TestCase):
         self.assertFalse(run["complete"])
         self.assertEqual(run["internalGaps"], [[3, 3]])
         self.assertEqual(run["disputedSequences"], [2])
+        self.assertEqual((run["start"], run["end"]), ("seen", "final"))
+
+    def test_disputed_first_sequence_was_received(self):
+        rows = [metric(2), metric(1, final=False), metric(1, final=False, mode="typescript")]
+        for whole in (True, False):
+            run, = analyze(rows, [], whole)["runs"]
+            self.assertEqual((run["start"], run["end"]), ("seen", "final"))
+            self.assertEqual(run["disputedSequences"], [1])
+            self.assertEqual([r["properties"]["sequence"] for r in run["events"]], [2])
+            self.assertFalse(run["complete"])
+
+    def test_disputed_last_sequence_prevents_confirming_an_earlier_final(self):
+        rows = [metric(2), metric(1), metric(2, mode="typescript")]
+        for whole, end in [(True, "unconfirmed"), (False, "outsideOrMissing")]:
+            run, = analyze(rows, [], whole)["runs"]
+            self.assertEqual((run["start"], run["end"]), ("seen", end))
+            self.assertEqual(run["disputedSequences"], [2])
+            self.assertFalse(run["complete"])
+
+    def test_only_disputed_sequences_preserve_run_without_measurements(self):
+        rows = [metric(i, mode=mode) for i in (3, 1) for mode in ("rust", "typescript")]
+        report = analyze(rows, [output(1, runId="r", windowIndex=1)], whole=True)
+        run, = report["runs"]
+        self.assertEqual((run["start"], run["end"]), ("seen", "unconfirmed"))
+        self.assertFalse(run["complete"])
+        self.assertEqual(run["disputedSequences"], [1, 3])
+        self.assertEqual(run["internalGaps"], [[2, 2]])
+        self.assertEqual(run["events"], [])
+        self.assertEqual(len(report["conflicts"]), 2)
+        self.assertIsNone(report["observations"][0]["mode"])
 
     def test_separate_runs_and_nullable_measurements(self):
         rows = [metric(), metric(run="zero", durationMs=0), metric(run="missing", processCpuMs=None)]

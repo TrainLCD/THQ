@@ -79,9 +79,12 @@ def same_payload(a, b):
     return isinstance(a, bool) == isinstance(b, bool) and a == b
 
 
-def gaps(rows, disputed):
+def received_sequences(rows, disputed):
     # An ambiguous sequence was received. It is not a hole in transmission.
-    seq = sorted([row["properties"]["sequence"] for row in rows] + disputed)
+    return sorted([row["properties"]["sequence"] for row in rows] + disputed)
+
+
+def gaps(seq):
     return [[a + 1, b - 1] for a, b in zip(seq, seq[1:]) if b > a + 1]
 
 
@@ -120,13 +123,16 @@ def analyze(metrics, observations, whole=False):
     runs, windows = [], defaultdict(list)
     replays = defaultdict(lambda: {"rust": [], "typescript": []})
     energy = defaultdict(list)
-    for (session, run), rows in sorted(grouped.items()):
+    for session, run in sorted(grouped.keys() | disputed_metrics.keys()):
+        rows = grouped[session, run]
         rows.sort(key=lambda r: r["properties"]["sequence"])
-        first, last = rows[0]["properties"], rows[-1]["properties"]
-        final = last.get("kind") == "summary" and last.get("final") is True
         disputed = disputed_metrics[session, run]
-        missing = gaps(rows, disputed)
-        start = first["sequence"] == 1
+        received = received_sequences(rows, disputed)
+        missing = gaps(received)
+        start = received[0] == 1
+        last = rows[-1]["properties"] if rows else {}
+        final = (last.get("sequence") == received[-1] and
+                 last.get("kind") == "summary" and last.get("final") is True)
         runs.append(dict(sessionId=session, runId=run, events=rows, internalGaps=missing,
                          start="seen" if start else ("missing" if whole else "outsideOrMissing"),
                          end="final" if final else ("unconfirmed" if whole else "outsideOrMissing"),
@@ -166,7 +172,8 @@ def analyze(metrics, observations, whole=False):
             timings[(*key, p["kind"], p.get("trigger"))].append(p.get("latencyMs"))
 
     return dict(runs=runs, observations=observations,
-                observationGaps=[dict(sessionId=s, internalGaps=gaps(rows, disputed_observations[s]))
+                observationGaps=[dict(sessionId=s,
+                                      internalGaps=gaps(received_sequences(rows, disputed_observations[s])))
                                  for s, rows in by_session.items()],
                 latencies=list(latency_groups(timings, windows)),
                 energy=[dict(sessionId=s, unit=u, scope=c, method=m, measurements=values)
