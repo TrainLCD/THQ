@@ -151,8 +151,43 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(run["disputedSequences"], [1, 3])
         self.assertEqual(run["internalGaps"], [[2, 2]])
         self.assertEqual(run["events"], [])
+        self.assertIsNone(run["comparison"])
         self.assertEqual(len(report["conflicts"]), 2)
         self.assertIsNone(report["observations"][0]["mode"])
+
+    def test_conflicted_comparisons_preserve_scope_but_not_counts(self):
+        first = metric(mode="compare")
+        rows = [first, dict(first, id="retry"), metric(mode="compare", events=2),
+                metric(session="other"), metric(session="other", events=2),
+                metric(run="replay", source="replay", inputSetId="a"),
+                metric(run="replay", source="replay", inputSetId="a", events=2)]
+        report = analyze(rows, [output(1)], whole=True)
+        runs = {(r["sessionId"], r["runId"]): r for r in report["runs"]}
+        run = runs["s", "r"]
+        self.assertEqual(run["events"], [])
+        self.assertEqual(run["disputedSequences"], [1])
+        self.assertFalse(run["complete"])
+        self.assertEqual(run["comparison"], dict(matches=0, mismatches=0, bridgeErrors=0,
+                                                matchRatePercent=None, status="incomplete"))
+        self.assertEqual(report["retries"]["metrics"], 1)
+        self.assertIsNone(runs["other", "r"]["comparison"])
+        self.assertIsNone(runs["s", "replay"]["comparison"])
+
+    def test_compare_evidence_in_any_conflicting_variant(self):
+        def switch(mode, reason):
+            return dict(sessionId="s", timestamp=1, properties=dict(
+                version=1, kind="switch", runId="r", rideId=1, windowIndex=1, sequence=2,
+                fromMode=mode, toMode="typescript", reason=reason, op="fix"))
+
+        for pair in [
+                [metric(2), metric(2, mode="compare")],
+                [switch("rust", "bridge_error"), switch("compare", "mismatch")]]:
+            for variants in (pair, pair[::-1]):
+                with self.subTest(variants=variants):
+                    rows = variants + [metric(1, final=False)]
+                    run, = analyze(rows, [output(1)])["runs"]
+                    self.assertEqual(run["comparison"], dict(matches=0, mismatches=0,
+                                     bridgeErrors=0, matchRatePercent=None, status="incomplete"))
 
     def test_separate_runs_and_nullable_measurements(self):
         rows = [metric(), metric(run="zero", durationMs=0), metric(run="missing", processCpuMs=None)]

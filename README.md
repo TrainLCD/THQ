@@ -679,6 +679,7 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 比較が 0 件なら `no_comparisons`、手動変更などで単独実行の入力もあれば `partial` です。
 計測の開始・終了や区間のつながりを確認できない場合は `incomplete` とします。
 取得エラー、観測の欠番や競合、対象の乗車に対応する観測がない場合も同様です。件数は確認できた分だけを示します。
+比較記録がすべて競合した場合も `incomplete` とし、一致率は `null` とします。競合した記録は件数に含めません。
 この判定で確認するのは両実装の一致です。実際の停車駅や通知の到達は別途確認してください。
 
 不一致のときは `runs[].events` の `switch` で `op` と `mismatchField` を確認します。

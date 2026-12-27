@@ -134,16 +134,21 @@ def valid_windows(events):
     return previous == "summary"
 
 
-def live_comparison(run, observations_complete):
+def is_compare_event(p):
+    if p.get("kind") == "summary":
+        return p.get("source") == "live" and p.get("mode") == "compare"
+    return p.get("kind") == "switch" and p.get("fromMode") == "compare"
+
+
+def live_comparison(run, observations_complete, disputed_comparison):
     events = [row["properties"] for row in run["events"]]
-    summaries = [p for p in events if p.get("kind") == "summary" and
-                 p.get("source") == "live" and p.get("mode") == "compare"]
-    changes = [p for p in events if p.get("kind") == "switch" and p.get("fromMode") == "compare"]
-    if not summaries and not changes:
+    compare_events = [p for p in events if is_compare_event(p)]
+    if not compare_events and not disputed_comparison:
         return None
+    changes = [p for p in compare_events if p["kind"] == "switch"]
     # The input that caused rollback is timed once in the new TS window.
-    matches = sum(p["events"] for p in summaries
-                  if type(p.get("events")) is int and p["events"] >= 0)
+    matches = sum(p["events"] for p in compare_events
+                  if p["kind"] == "summary" and type(p.get("events")) is int and p["events"] >= 0)
     mismatches = sum(p.get("reason") == "mismatch" for p in changes)
     bridge_errors = sum(p.get("reason") == "bridge_error" for p in changes)
     compared = matches + mismatches
@@ -167,6 +172,11 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
     conflicts, unkeyed = [], []
     disputed_metrics, disputed_observations = defaultdict(list), defaultdict(list)
     metrics, metric_retries = unique(metrics, True, conflicts, unkeyed, disputed_metrics)
+    # Conflicting metrics identify comparison runs but never contribute counts.
+    disputed_comparisons = {
+        (row["sessionId"], row["properties"]["runId"])
+        for variants in conflicts for row in variants if is_compare_event(row["properties"])
+    }
     observations, observation_retries = unique(
         observations, False, conflicts, unkeyed, disputed_observations)
     grouped = defaultdict(list)
@@ -242,7 +252,8 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
         session = run["sessionId"]
         observed = None not in incomplete and session not in incomplete and all(
             (session, row["properties"].get("rideId")) in observed_rides for row in run["events"])
-        run["comparison"] = live_comparison(run, observed)
+        disputed = (session, run["runId"]) in disputed_comparisons
+        run["comparison"] = live_comparison(run, observed, disputed)
 
     return dict(runs=runs, observations=observations, observationGaps=observation_gaps,
                 latencies=list(latency_groups(timings, windows)),
