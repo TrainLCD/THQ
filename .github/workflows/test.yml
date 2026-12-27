@@ -1,4 +1,4 @@
-name: test
+name: Test and deploy to staging
 
 on:
   pull_request:

@@ -19,10 +19,11 @@ Set `THQ_EVENTS_AUTH_TOKEN`, `THQ_TELEMETRY_AUTH_TOKEN` and `THQ_OBSERVER_AUTH_T
 
 ## Staging deployment
 
-The GitHub Actions test workflow deploys the tested commit to `thq-staging` on
-pushes to `main`, including PR merges. It applies pending staging D1 migrations,
-deploys the Worker with its existing variables and secrets, and checks `/healthz`.
-Pull requests run tests only.
+The [Test and deploy to staging](../.github/workflows/test.yml) workflow runs
+tests on pull requests and pushes to `main`, including PR merges. On a push,
+if the tests pass and the commit is still the tip of `main`, the workflow
+applies pending staging D1 migrations, deploys `thq-staging` with its existing
+variables and secrets, and checks `/healthz`. Pull requests run tests only.
 
 Configure the repository Actions secret `CLOUDFLARE_API_TOKEN` with access to
 deploy Workers scripts and apply D1 migrations in the staging account. Worker
