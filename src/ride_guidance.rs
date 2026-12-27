@@ -26,6 +26,87 @@ fn mode(value: &V) -> bool {
     matches!(text(value), Some("rust" | "typescript" | "compare"))
 }
 
+// Only schema paths, never arbitrary bridge keys, indices or differing values.
+fn mismatch_field(value: &V) -> bool {
+    matches!(
+        text(value),
+        Some(
+            "result"
+                | "unknown"
+                | "state"
+                | "state.epoch"
+                | "state.route"
+                | "state.route.direction"
+                | "state.route.bound"
+                | "state.route.bound.id"
+                | "state.route.bound.index"
+                | "state.route.trainType"
+                | "state.route.trainGroup"
+                | "state.position"
+                | "state.position.id"
+                | "state.position.index"
+                | "state.arrived"
+                | "state.approach"
+                | "state.approach.id"
+                | "state.approach.index"
+                | "state.visit"
+                | "state.visit.station"
+                | "state.visit.station.id"
+                | "state.visit.station.index"
+                | "state.visit.origin"
+                | "state.visit.origin.id"
+                | "state.visit.origin.index"
+                | "state.visit.timestamp"
+                | "state.visit.source"
+                | "state.departure"
+                | "state.departure.target"
+                | "state.departure.target.id"
+                | "state.departure.target.index"
+                | "state.departure.observedAt"
+                | "state.departure.approaching"
+                | "state.departure.ambiguous"
+                | "state.manualAt"
+                | "state.lastArrival"
+                | "state.lastArrival.id"
+                | "state.lastArrival.at"
+                | "state.outside"
+                | "state.outside.key"
+                | "state.outside.timestamp"
+                | "state.outside.distance"
+                | "state.direction"
+                | "state.direction.next"
+                | "state.direction.previous"
+                | "state.direction.nearest"
+                | "state.direction.increases"
+                | "state.direction.warning"
+                | "state.notified"
+                | "state.notified.approach"
+                | "state.notified.arrival"
+                | "state.notified.wrong"
+                | "reason"
+                | "notices"
+                | "notices[]"
+                | "notices[].kind"
+                | "notices[].station"
+                | "notices[].station.id"
+                | "notices[].station.index"
+                | "notices[].at"
+                | "near"
+                | "acceptFix"
+                | "markEta"
+                | "wakeAt"
+                | "hold"
+                | "nearest"
+                | "nearest[]"
+                | "current"
+                | "recovered"
+                | "[]"
+                | "[].index"
+                | "[].distance"
+        )
+    )
+}
+
 pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     if event == "ride_observation" {
         if let Some(Properties(p)) = properties {
@@ -94,7 +175,19 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
         Some("switch") => switch.as_slice(),
         _ => return Err("invalid ride guidance kind"),
     };
-    if p.len() != common.len() + fields.len()
+    // Older v1 clients omit mismatchField. No other event can carry it.
+    let extra = if let Some(field) = p.get("mismatchField") {
+        if text(&p["kind"]) != Some("switch")
+            || p.get("reason").and_then(text) != Some("mismatch")
+            || !mismatch_field(field)
+        {
+            return Err("invalid ride guidance mismatch field");
+        }
+        1
+    } else {
+        0
+    };
+    if p.len() != common.len() + fields.len() + extra
         || !common.iter().chain(fields).all(|k| p.contains_key(*k))
     {
         return Err("invalid ride guidance fields");
@@ -244,6 +337,42 @@ mod tests {
         let mut missing = summary;
         missing.as_object_mut().unwrap().remove("osVersion");
         assert!(!valid(missing));
+    }
+
+    #[test]
+    fn mismatch_path_is_optional_and_strictly_scoped() {
+        let mut change = json!({
+            "version":1,"kind":"switch","rideId":1,"routeRevision":1,"visitOrder":0,
+            "transport":"rail","runId":"a","sequence":2,"windowIndex":1,"osVersion":"17",
+            "fromMode":"compare","toMode":"typescript","reason":"mismatch","op":"fix"
+        });
+        assert!(accepts("ride_guidance", change.clone()));
+        for bad in [
+            json!(null),
+            json!(7),
+            json!(""),
+            json!("latitude"),
+            json!("state.position.id:1"),
+            json!("notices[0].kind"),
+        ] {
+            change["mismatchField"] = bad;
+            assert!(!accepts("ride_guidance", change.clone()));
+        }
+        for field in [
+            "result",
+            "unknown",
+            "state.position.id",
+            "notices[].kind",
+            "[].distance",
+        ] {
+            change["mismatchField"] = json!(field);
+            assert!(accepts("ride_guidance", change.clone()));
+        }
+        change["reason"] = json!("bridge_error");
+        assert!(!accepts("ride_guidance", change.clone()));
+        change["reason"] = json!("manual");
+        change["op"] = json!(null);
+        assert!(!accepts("ride_guidance", change));
     }
 
     #[test]

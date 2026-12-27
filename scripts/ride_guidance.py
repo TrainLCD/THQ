@@ -107,7 +107,63 @@ def comparisons(replays):
         yield dict(sessionId=session, inputSetId=inputs, countsMatch=len(counts) == 1, **modes)
 
 
-def analyze(metrics, observations, whole=False):
+def valid_windows(events):
+    # A route revision closes a window without changing mode. A mode change
+    # adds one switch between the old summary and the next window.
+    modes = ("compare", "rust", "typescript")
+    window, mode = 0, None
+    previous = None
+    for index, p in enumerate(events):
+        if p.get("kind") == "summary":
+            window += 1
+            if (p.get("source") != "live" or p.get("windowIndex") != window or
+                    p.get("mode") not in modes or
+                    (mode is not None and mode != p["mode"]) or
+                    p.get("final") is not (index == len(events) - 1) or
+                    type(p.get("events")) is not int or p["events"] < 0):
+                return False
+            mode = p["mode"]
+        elif (p.get("kind") == "switch" and previous == "summary" and
+              p.get("windowIndex") == window and p.get("fromMode") == mode and
+              p.get("toMode") in modes and p["toMode"] != mode and
+              p.get("reason") in ("manual", "bridge_error", "mismatch")):
+            mode = p["toMode"]
+        else:
+            return False
+        previous = p["kind"]
+    return previous == "summary"
+
+
+def live_comparison(run, observations_complete):
+    events = [row["properties"] for row in run["events"]]
+    summaries = [p for p in events if p.get("kind") == "summary" and
+                 p.get("source") == "live" and p.get("mode") == "compare"]
+    changes = [p for p in events if p.get("kind") == "switch" and p.get("fromMode") == "compare"]
+    if not summaries and not changes:
+        return None
+    # The input that caused rollback is timed once in the new TS window.
+    matches = sum(p["events"] for p in summaries
+                  if type(p.get("events")) is int and p["events"] >= 0)
+    mismatches = sum(p.get("reason") == "mismatch" for p in changes)
+    bridge_errors = sum(p.get("reason") == "bridge_error" for p in changes)
+    compared = matches + mismatches
+    complete = run["complete"] and observations_complete and valid_windows(events)
+    if not complete:
+        status = "incomplete"
+    elif mismatches or bridge_errors:
+        status = "failed"
+    elif not compared:
+        status = "no_comparisons"
+    elif any(p.get("kind") == "summary" and p["mode"] != "compare" and p["events"] for p in events):
+        status = "partial"
+    else:
+        status = "passed"
+    return dict(matches=matches, mismatches=mismatches, bridgeErrors=bridge_errors,
+                matchRatePercent=100 * matches / compared if complete and compared else None,
+                status=status)
+
+
+def analyze(metrics, observations, whole=False, retrieval_complete=True):
     conflicts, unkeyed = [], []
     disputed_metrics, disputed_observations = defaultdict(list), defaultdict(list)
     metrics, metric_retries = unique(metrics, True, conflicts, unkeyed, disputed_metrics)
@@ -137,7 +193,7 @@ def analyze(metrics, observations, whole=False):
                          start="seen" if start else ("missing" if whole else "outsideOrMissing"),
                          end="final" if final else ("unconfirmed" if whole else "outsideOrMissing"),
                          disputedSequences=sorted(disputed),
-                         complete=start and final and not missing and not disputed))
+                         complete=retrieval_complete and start and final and not missing and not disputed))
         for row in rows:
             p = row["properties"]
             if p.get("kind") != "summary":
@@ -172,9 +228,21 @@ def analyze(metrics, observations, whole=False):
             timings[(*key, p["kind"], p.get("trigger"))].append(p.get("latencyMs"))
 
     observation_gaps = []
+    incomplete = {r.get("sessionId") for r in unkeyed}
+    observed_rides = {(r["sessionId"], r["properties"]["rideId"]) for r in observations
+                      if type(r["properties"].get("rideId")) is int}
     for session in sorted(by_session.keys() | disputed_observations.keys()):
         received = received_sequences(by_session[session], disputed_observations[session])
-        observation_gaps.append(dict(sessionId=session, internalGaps=gaps(received)))
+        missing = gaps(received)
+        observation_gaps.append(dict(sessionId=session, internalGaps=missing))
+        if missing or disputed_observations[session] or (whole and received[0] != 1):
+            incomplete.add(session)
+
+    for run in runs:
+        session = run["sessionId"]
+        observed = None not in incomplete and session not in incomplete and all(
+            (session, row["properties"].get("rideId")) in observed_rides for row in run["events"])
+        run["comparison"] = live_comparison(run, observed)
 
     return dict(runs=runs, observations=observations, observationGaps=observation_gaps,
                 latencies=list(latency_groups(timings, windows)),
@@ -193,9 +261,6 @@ def investigate(graphql, session, start, end, whole):
     if start >= end:
         raise ValueError("choose a window of at least one millisecond")
     metrics, observations, errors = history(graphql, session, start, end)
-    result = analyze(metrics, observations, whole and not errors)
-    if errors:
-        for run in result["runs"]:
-            run["complete"] = False
+    result = analyze(metrics, observations, whole and not errors, retrieval_complete=not errors)
     return dict(result, sessionId=session, wholeSession=whole, retrievalComplete=not errors,
                 errors=errors, window={"from": start.isoformat(), "to": end.isoformat()})
