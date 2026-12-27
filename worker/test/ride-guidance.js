@@ -56,6 +56,7 @@ export async function checkGuidance(url) {
       // Out of order delivery with a retry and delayed speech from the earlier visit.
       await put({ ...summary, ...context, sequence: 3, windowIndex: 2, mode: "typescript" });
       await put({ ...context, kind: "switch", fromMode, toMode: "typescript",
+        ...(reason === "mismatch" ? { mismatchField: "state.position.id" } : {}),
         reason, sequence: 2, op: reason === "manual" ? null : "fix" });
       for (let i = 0; i < 2; ++i)
         await put({ ...summary, ...context, mode: fromMode, final: false });
@@ -72,6 +73,11 @@ export async function checkGuidance(url) {
     assert.ok(report.runs.every(run => run.complete));
     assert.deepEqual(report.observations.map(o => o.mode), ["rust", null, "rust", "rust", "compare"]);
     assert.equal(report.runs.find(r => r.runId === "rail").events[0].processCpuPercent, 0);
+    const compared = report.runs.find(r => r.runId === "bus-2");
+    assert.deepEqual(compared.comparison, {
+      matches: 1, mismatches: 1, bridgeErrors: 0, matchRatePercent: 50, status: "failed",
+    });
+    assert.equal(compared.events[1].properties.mismatchField, "state.position.id");
     const labels = await gql(`{rideLabels(sessionId:"${sessionId}"){labelId}}`, {}, "observer");
     assert.deepEqual(labels.data.rideLabels, []);
   }

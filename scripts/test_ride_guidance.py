@@ -5,18 +5,79 @@ from ride_guidance import EPOCH, LIMIT, analyze, history, investigate
 
 
 def metric(seq=1, run="r", session="s", **extra):
-    p = dict(version=1, kind="summary", runId=run, sequence=seq, windowIndex=1,
+    p = dict(version=1, kind="summary", runId=run, rideId=1, sequence=seq, windowIndex=1,
              source="live", mode="rust", final=True, durationMs=100, processCpuMs=15,
              queries=1, events=5, notices=0)
     return dict(sessionId=session, timestamp=1, properties={**p, **extra})
 
 
 def output(seq, **extra):
-    return dict(sessionId="s", timestamp=2, properties=dict(
-        kind="display", sequence=seq, **extra))
+    p = dict(kind="display", sequence=seq, rideId=1)
+    return dict(sessionId="s", timestamp=2, properties={**p, **extra})
 
 
 class GuidanceTests(unittest.TestCase):
+    def test_compare_sums_windows_including_queries_once(self):
+        first = metric(mode="compare", events=6, queries=4, final=False, rideId=1)
+        last = metric(2, windowIndex=2, mode="compare", events=3, rideId=1)
+        rows = [last, first, dict(first, recordedAt="later"), metric(run="solo"),
+                metric(run="replay", source="replay", inputSetId="a")]
+        report = analyze(rows, [output(1, rideId=1)], whole=True)
+        runs = {r["runId"]: r["comparison"] for r in report["runs"]}
+        self.assertEqual(runs["r"], dict(matches=9, mismatches=0, bridgeErrors=0,
+                                         matchRatePercent=100, status="passed"))
+        self.assertIsNone(runs["solo"])
+        self.assertIsNone(runs["replay"])
+
+    def test_compare_rollback_and_manual_change(self):
+        first = metric(mode="compare", events=3, final=False)
+        last = metric(3, windowIndex=2, mode="typescript", events=20)
+        for reason, errors, mismatches, rate, status in [
+                ("mismatch", 0, 1, 75, "failed"),
+                ("bridge_error", 1, 0, 100, "failed"),
+                ("manual", 0, 0, 100, "partial")]:
+            switch = dict(sessionId="s", timestamp=1, properties=dict(
+                version=1, kind="switch", runId="r", rideId=1, windowIndex=1, sequence=2,
+                fromMode="compare", toMode="typescript", reason=reason,
+                op=None if reason == "manual" else "fix"))
+            run, = analyze([last, switch, first, dict(switch, id="retry")], [output(1)])["runs"]
+            self.assertEqual(run["comparison"], dict(matches=3, mismatches=mismatches,
+                             bridgeErrors=errors, matchRatePercent=rate, status=status))
+
+    def test_no_comparisons_and_incomplete_evidence_never_pass(self):
+        empty = metric(mode="compare", events=0, queries=0)
+        comparison = analyze([empty], [output(1)])["runs"][0]["comparison"]
+        self.assertEqual(comparison["status"], "no_comparisons")
+        self.assertIsNone(comparison["matchRatePercent"])
+        row = metric(mode="compare")
+        start = metric(mode="compare", final=False)
+        for rows, obs in [
+                ([start], [output(1)]),
+                ([metric(2, mode="compare")], [output(1)]),
+                ([start, metric(3, windowIndex=2, mode="compare")], [output(1)]),
+                ([start, metric(2, windowIndex=3, mode="compare")], [output(1)]),
+                ([start, metric(2, windowIndex=2, mode="typescript")], [output(1)]),
+                ([row, metric(2, windowIndex=2, mode="compare")], [output(1)]),
+                ([row, metric(0)], [output(1)]),
+                ([row, metric(2), metric(2, events=2)], [output(1)]),
+                ([row], []), ([row], [output(1, rideId=2)]), ([row], [output(1, rideId=None)]),
+                ([row], [output(2)]), ([row], [output(1), output(3)]),
+                ([row], [output(1), output(1, stationId=2)])]:
+            with self.subTest(metrics=rows, observations=obs):
+                report = analyze(rows, obs, whole=True)
+                comparison = report["runs"][0]["comparison"]
+                self.assertEqual(comparison["status"], "incomplete")
+                self.assertIsNone(comparison["matchRatePercent"])
+
+    def test_comparison_is_incomplete_after_partial_retrieval(self):
+        def graphql(query, args):
+            if args["name"] == "ride_guidance":
+                return {"rows": [metric(mode="compare")]}
+            raise ValueError("partial error")
+        report = investigate(graphql, "s", EPOCH, EPOCH, True)
+        self.assertEqual(report["runs"][0]["comparison"]["status"], "incomplete")
+        self.assertIsNone(report["runs"][0]["comparison"]["matchRatePercent"])
+
     def test_boundaries_and_gaps(self):
         rows = [metric(5, final=False), metric(2, final=False)]
         for whole, start, end in [(True, "missing", "unconfirmed"),
@@ -90,8 +151,43 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(run["disputedSequences"], [1, 3])
         self.assertEqual(run["internalGaps"], [[2, 2]])
         self.assertEqual(run["events"], [])
+        self.assertIsNone(run["comparison"])
         self.assertEqual(len(report["conflicts"]), 2)
         self.assertIsNone(report["observations"][0]["mode"])
+
+    def test_conflicted_comparisons_preserve_scope_but_not_counts(self):
+        first = metric(mode="compare")
+        rows = [first, dict(first, id="retry"), metric(mode="compare", events=2),
+                metric(session="other"), metric(session="other", events=2),
+                metric(run="replay", source="replay", inputSetId="a"),
+                metric(run="replay", source="replay", inputSetId="a", events=2)]
+        report = analyze(rows, [output(1)], whole=True)
+        runs = {(r["sessionId"], r["runId"]): r for r in report["runs"]}
+        run = runs["s", "r"]
+        self.assertEqual(run["events"], [])
+        self.assertEqual(run["disputedSequences"], [1])
+        self.assertFalse(run["complete"])
+        self.assertEqual(run["comparison"], dict(matches=0, mismatches=0, bridgeErrors=0,
+                                                matchRatePercent=None, status="incomplete"))
+        self.assertEqual(report["retries"]["metrics"], 1)
+        self.assertIsNone(runs["other", "r"]["comparison"])
+        self.assertIsNone(runs["s", "replay"]["comparison"])
+
+    def test_compare_evidence_in_any_conflicting_variant(self):
+        def switch(mode, reason):
+            return dict(sessionId="s", timestamp=1, properties=dict(
+                version=1, kind="switch", runId="r", rideId=1, windowIndex=1, sequence=2,
+                fromMode=mode, toMode="typescript", reason=reason, op="fix"))
+
+        for pair in [
+                [metric(2), metric(2, mode="compare")],
+                [switch("rust", "bridge_error"), switch("compare", "mismatch")]]:
+            for variants in (pair, pair[::-1]):
+                with self.subTest(variants=variants):
+                    rows = variants + [metric(1, final=False)]
+                    run, = analyze(rows, [output(1)])["runs"]
+                    self.assertEqual(run["comparison"], dict(matches=0, mismatches=0,
+                                     bridgeErrors=0, matchRatePercent=None, status="incomplete"))
 
     def test_separate_runs_and_nullable_measurements(self):
         rows = [metric(), metric(run="zero", durationMs=0), metric(run="missing", processCpuMs=None)]
