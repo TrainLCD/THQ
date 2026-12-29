@@ -29,8 +29,30 @@ class GuidanceTests(unittest.TestCase):
         self.assertIsNone(runs["solo"])
         self.assertIsNone(runs["replay"])
 
+    def test_compare_timings_weight_matched_inputs_and_preserve_window_percentiles(self):
+        first = metric(mode="compare", events=3, final=False, rustTotalMs=6, rustP95Ms=4,
+                       typescriptTotalMs=3, typescriptP95Ms=2)
+        last = metric(2, windowIndex=2, mode="compare", events=1, rustTotalMs=1, rustP95Ms=1,
+                      typescriptTotalMs=0, typescriptP95Ms=0)
+        run, = analyze([last, first, dict(first, id="retry")], [output(1)])["runs"]
+        self.assertEqual(run["comparisonTimings"], dict(
+            events=4, rustTotalMs=7, typescriptTotalMs=3, rustMeanMs=1.75, typescriptMeanMs=0.75))
+        self.assertEqual([r["properties"]["rustP95Ms"] for r in run["events"]], [4, 1])
+        legacy = metric(mode="compare", final=False)
+        for rows in [[legacy, last], [first], [last], [first, last, legacy]]:
+            run, = analyze(rows, [output(1)], whole=True)["runs"]
+            self.assertIsNone(run["comparisonTimings"])
+        run, = analyze([first, last], [output(1), output(3)], whole=True)["runs"]
+        self.assertIsNone(run["comparisonTimings"])
+        empty = metric(mode="compare", events=0, queries=0, rustTotalMs=0, rustP95Ms=None,
+                       typescriptTotalMs=0, typescriptP95Ms=None)
+        run, = analyze([empty], [output(1)])["runs"]
+        self.assertEqual(run["comparisonTimings"], dict(
+            events=0, rustTotalMs=0, typescriptTotalMs=0, rustMeanMs=None, typescriptMeanMs=None))
+
     def test_compare_rollback_and_manual_change(self):
-        first = metric(mode="compare", events=3, final=False)
+        first = metric(mode="compare", events=3, final=False, rustTotalMs=6, rustP95Ms=4,
+                       typescriptTotalMs=3, typescriptP95Ms=2)
         last = metric(3, windowIndex=2, mode="typescript", events=20)
         for reason, errors, mismatches, rate, status in [
                 ("mismatch", 0, 1, 75, "failed"),
@@ -41,6 +63,8 @@ class GuidanceTests(unittest.TestCase):
                 fromMode="compare", toMode="typescript", reason=reason,
                 op=None if reason == "manual" else "fix"))
             run, = analyze([last, switch, first, dict(switch, id="retry")], [output(1)])["runs"]
+            self.assertEqual(run["comparisonTimings"], dict(
+                events=3, rustTotalMs=6, typescriptTotalMs=3, rustMeanMs=2, typescriptMeanMs=1))
             self.assertEqual(run["comparison"], dict(matches=3, mismatches=mismatches,
                              bridgeErrors=errors, matchRatePercent=rate, status=status))
 

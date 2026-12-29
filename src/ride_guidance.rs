@@ -187,6 +187,21 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     } else {
         0
     };
+    // Older compare summaries have no breakdown. Never accept half a pair
+    // or allow an unknown property to stand in for one of the four fields.
+    let timings = [
+        "rustTotalMs",
+        "rustP95Ms",
+        "typescriptTotalMs",
+        "typescriptP95Ms",
+    ];
+    let has_timings = timings.iter().any(|key| p.contains_key(*key));
+    if has_timings
+        && (text(&p["kind"]) != Some("summary") || !timings.iter().all(|key| p.contains_key(*key)))
+    {
+        return Err("invalid ride guidance timing fields");
+    }
+    let extra = extra + if has_timings { timings.len() } else { 0 };
     if p.len() != common.len() + fields.len() + extra
         || !common.iter().chain(fields).all(|k| p.contains_key(*k))
     {
@@ -286,6 +301,27 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     {
         return Err("invalid ride guidance summary");
     }
+    if has_timings {
+        let valid_pair = |total: &str, p95: &str| {
+            let V::Number(sum) = &p[total] else {
+                return false;
+            };
+            if int("events") == Some(0) {
+                return sum.as_f64() == Some(0.0) && null(p95);
+            }
+            let V::Number(percentile) = &p[p95] else {
+                return false;
+            };
+            measurement(&p[p95]) && measurement(&p[total]) && percentile.as_f64() <= sum.as_f64()
+        };
+        if s("source") != Some("live")
+            || s("mode") != Some("compare")
+            || !valid_pair("rustTotalMs", "rustP95Ms")
+            || !valid_pair("typescriptTotalMs", "typescriptP95Ms")
+        {
+            return Err("invalid ride guidance comparison timings");
+        }
+    }
     Ok(())
 }
 
@@ -337,6 +373,58 @@ mod tests {
         let mut missing = summary;
         missing.as_object_mut().unwrap().remove("osVersion");
         assert!(!valid(missing));
+    }
+
+    #[test]
+    fn live_timings_require_a_complete_pair_only_in_compare_mode() {
+        let mut summary = json!({
+            "version":1,"kind":"summary","rideId":1,"routeRevision":1,"visitOrder":0,
+            "transport":"rail","runId":"r","sequence":1,"windowIndex":1,"osVersion":null,
+            "source":"live","mode":"compare","inputSetId":null,"startedAtMs":1,
+            "durationMs":10,"events":2,"queries":1,"notices":0,"totalMs":4,"p95Ms":3,
+            "processCpuMs":null,"jsCpuMs":null,"energyValue":null,"energyScope":null,
+            "energyUnit":null,"energyMethod":null,"final":true
+        });
+        let valid = |p| accepts("ride_guidance", p);
+        assert!(valid(summary.clone()));
+        let times =
+            json!({"rustTotalMs":1.5,"rustP95Ms":1,"typescriptTotalMs":0,"typescriptP95Ms":0});
+        summary
+            .as_object_mut()
+            .unwrap()
+            .extend(times.as_object().unwrap().clone());
+        assert!(valid(summary.clone()));
+        for key in times.as_object().unwrap().keys() {
+            let mut missing = summary.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            missing["unknown"] = json!(1);
+            assert!(!valid(missing));
+            for bad in [json!(-1), json!("1"), json!(false), Value::Null] {
+                let mut p = summary.clone();
+                p[key] = bad;
+                assert!(!valid(p), "{key}");
+            }
+        }
+        for mode in ["rust", "typescript"] {
+            let mut single = summary.clone();
+            single["mode"] = json!(mode);
+            assert!(!valid(single.clone()));
+            single["source"] = json!("replay");
+            single["inputSetId"] = json!("a");
+            assert!(!valid(single));
+        }
+        summary["rustP95Ms"] = json!(2);
+        assert!(!valid(summary.clone()));
+        for key in ["events", "queries", "totalMs", "rustTotalMs"] {
+            summary[key] = json!(0);
+        }
+        summary["p95Ms"] = Value::Null;
+        summary["rustP95Ms"] = Value::Null;
+        assert!(!valid(summary.clone()));
+        summary["typescriptP95Ms"] = Value::Null;
+        assert!(valid(summary.clone()));
+        summary["typescriptTotalMs"] = json!(1);
+        assert!(!valid(summary));
     }
 
     #[test]
