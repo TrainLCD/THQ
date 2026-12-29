@@ -168,6 +168,25 @@ def live_comparison(run, observations_complete, disputed_comparison):
                 status=status)
 
 
+def comparison_timings(run):
+    comparison = run["comparison"]
+    if not comparison or comparison["status"] == "incomplete":
+        return None
+    windows = [row["properties"] for row in run["events"]
+               if row["properties"]["kind"] == "summary" and is_compare_event(row["properties"])]
+    # Do not dilute timed inputs with untimed legacy windows, or infer a
+    # combined percentile from per-window percentiles.
+    if not windows or any(p.get(key) is None for p in windows
+                          for key in ("rustTotalMs", "typescriptTotalMs")):
+        return None
+    events = comparison["matches"]
+    rust = sum(p["rustTotalMs"] for p in windows)
+    typescript = sum(p["typescriptTotalMs"] for p in windows)
+    return dict(events=events, rustTotalMs=rust, typescriptTotalMs=typescript,
+                rustMeanMs=rust / events if events else None,
+                typescriptMeanMs=typescript / events if events else None)
+
+
 def analyze(metrics, observations, whole=False, retrieval_complete=True):
     conflicts, unkeyed = [], []
     disputed_metrics, disputed_observations = defaultdict(list), defaultdict(list)
@@ -254,6 +273,7 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
             (session, row["properties"].get("rideId")) in observed_rides for row in run["events"])
         disputed = (session, run["runId"]) in disputed_comparisons
         run["comparison"] = live_comparison(run, observed, disputed)
+        run["comparisonTimings"] = comparison_timings(run)
 
     return dict(runs=runs, observations=observations, observationGaps=observation_gaps,
                 latencies=list(latency_groups(timings, windows)),

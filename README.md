@@ -695,6 +695,27 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 戻り値全体の差は `result`、定義外の項目は `unknown` とします。旧版では項目名を省略できます。
 旧サーバーでは追加項目を拒否するため、アプリを配布する前に THQ を更新してください。
 
+#### 比較中の処理時間を実装別に確認する
+
+`guidance "$SESSION_ID" --whole-session` の `runs[].comparisonTimings` で、結果が一致した判定と問い合わせの処理時間を確認できます。
+次は 2 件が一致した場合の架空の集計例です。
+
+```json
+{
+  "events": 2,
+  "rustTotalMs": 0.12,
+  "rustMeanMs": 0.06,
+  "typescriptTotalMs": 0.3,
+  "typescriptMeanMs": 0.15
+}
+```
+
+- `events` は `comparison.matches` と同じ件数です。実装ごとに合計時間をこの件数で割ります。0 件のときは合計 0、平均 null です。
+- 各区間の `runs[].events[].properties` に `rustTotalMs`、`rustP95Ms`、`typescriptTotalMs`、`typescriptP95Ms` を記録します。0 件の p95 は null です。複数区間の p95 は合成しません。
+- この 4 項目は実乗車の `compare` の `summary` に限り、一組で受け付けます。旧版では全項目を省略できます。単独実行、再生、旧版の比較区間を含む計測、`incomplete` の場合は `comparisonTimings` が null です。
+- `failed` や `partial` でも記録がそろっていれば一致した入力だけを集計します。失敗した入力と切り戻し後の単独実行分は除きます。比較の成否は `comparison.status` で確認してください。
+- Rust の時間にはネイティブとの受け渡しと必要な初期化を含みます。結果の照合は従来の `totalMs` と `p95Ms` にだけ含みます。Rust を先に実行するため、単独再生とは測定条件が異なります。CPU 時間や電力は実装別に分けられません。
+
 #### 区間と案内履歴の読み方
 
 次は架空の結果からの抜粋です。切り替え前の区間で依頼した音声が、切り替え後に始まった例です。

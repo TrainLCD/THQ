@@ -59,7 +59,9 @@ export async function checkGuidance(url) {
         ...(reason === "mismatch" ? { mismatchField: "state.position.id" } : {}),
         reason, sequence: 2, op: reason === "manual" ? null : "fix" });
       for (let i = 0; i < 2; ++i)
-        await put({ ...summary, ...context, mode: fromMode, final: false });
+        await put({ ...summary, ...context, mode: fromMode, final: false,
+          ...(fromMode === "compare" ? { rustTotalMs: 0.025, rustP95Ms: 0.025,
+            typescriptTotalMs: 0.05, typescriptP95Ms: 0.05 } : {}) });
       await put({ ...output, rideId, runId, kind: "speech", latencyMs: 35,
         requestedVisitOrder: 0, visitOrder: 2, sequence: 3 + index }, "ride_observation", t + 36);
     }
@@ -77,6 +79,11 @@ export async function checkGuidance(url) {
     assert.deepEqual(compared.comparison, {
       matches: 1, mismatches: 1, bridgeErrors: 0, matchRatePercent: 50, status: "failed",
     });
+    assert.deepEqual(compared.comparisonTimings, {
+      events: 1, rustTotalMs: 0.025, rustMeanMs: 0.025, typescriptTotalMs: 0.05, typescriptMeanMs: 0.05,
+    });
+    assert.equal(compared.events[0].properties.rustP95Ms, 0.025);
+    assert.equal(compared.events[0].properties.typescriptP95Ms, 0.05);
     assert.equal(compared.events[1].properties.mismatchField, "state.position.id");
     const labels = await gql(`{rideLabels(sessionId:"${sessionId}"){labelId}}`, {}, "observer");
     assert.deepEqual(labels.data.rideLabels, []);
