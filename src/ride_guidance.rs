@@ -108,9 +108,8 @@ fn mismatch_field(value: &V) -> bool {
 }
 
 // IMU classification and distance integration precede the station engine.
-// Their publisher and sample counts are independent of mode and events.
-const IMU_FIELDS: [&str; 11] = [
-    "imuMode",
+// They share mode, but their counts are independent of station events.
+const IMU_FIELDS: [&str; 10] = [
     "imuTrials",
     "imuEstimates",
     "imuDecisions",
@@ -128,7 +127,7 @@ fn validate_imu(Properties(p): &Properties) -> Check {
     if !IMU_FIELDS.iter().all(|key| p.contains_key(*key))
         || p.get("kind").and_then(text) != Some("summary")
         || p.get("source").and_then(text) != Some("live")
-        || !mode(&p["imuMode"])
+        || !p.get("mode").is_some_and(mode)
     {
         return Err(invalid);
     }
@@ -156,8 +155,8 @@ fn validate_imu(Properties(p): &Properties) -> Check {
         || !percentile("imuP95Ms", samples)
         || (!matches!(p["imuDecisionP95Ms"], V::Null) && !percentile("imuDecisionP95Ms", decisions))
         || matches!(&p["imuP95Ms"], V::Number(n) if n.as_f64() > total.as_f64())
-        || (text(&p["imuMode"]) != Some("compare")
-            && (matches != 0 || mismatches != 0 || errors != 0))
+        || (text(&p["mode"]) != Some("compare") && (matches != 0 || mismatches != 0))
+        || (text(&p["mode"]) == Some("typescript") && errors != 0)
     {
         return Err(invalid);
     }
@@ -288,6 +287,7 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     let extra = if let Some(field) = p.get("mismatchField") {
         if text(&p["kind"]) != Some("switch")
             || p.get("reason").and_then(text) != Some("mismatch")
+            || p.get("op").and_then(text) == Some("imu")
             || !mismatch_field(field)
         {
             return Err("invalid ride guidance mismatch field");
@@ -343,6 +343,7 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
                 s("op"),
                 Some(
                     "route"
+                        | "imu"
                         | "end"
                         | "manual"
                         | "cancelNotice"

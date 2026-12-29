@@ -672,12 +672,11 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 #### IMU の発車・停車判定と距離推定
 
 [MobileApp #7789](https://github.com/TrainLCD/MobileApp/issues/7789) の計測には、上記の `guidance` を使います。
-実乗車の `summary` に限り、次の 11 項目を一組で受け付けます。旧版はすべて省略できます。
-駅の確定処理の `mode` と IMU の `imuMode` は独立しています。
+実乗車の `summary` に限り、次の 10 項目を一組で受け付けます。旧版はすべて省略できます。
+駅の確定処理と IMU は同じ区間の `mode` を使います。IMU による自動切り戻しは `op=imu` で区別し、駅判定の不一致や失敗の件数から除きます。
 
 | 項目 | 読み方 |
 | --- | --- |
-| `imuMode` | `typescript` または `rust` は単独実行です。`compare` では TypeScript の結果だけを案内に使います。 |
 | `imuTrials`、`imuEstimates` | 停車判定と距離推定を呼び出した回数です。同じモーションを両方に渡すと各 1 件です。 |
 | `imuDecisions` | 停車判定が観測を返した回数です。実際の停車回数や駅の確定回数とは区別します。 |
 | `imuTotalMs`、`imuP95Ms` | 両処理の呼び出し時間の合計と p95 です。0 件なら合計は 0、p95 は null です。並行比較では照合も含みます。 |
@@ -693,8 +692,8 @@ p95 は `runs[].events[].properties` で区間ごとに確認します。旧版�
 - `partial` は比較の中断などで一致を確認できない入力が残る場合や、距離推定または判定結果がない場合です。
 - `matched` は受信した範囲で両処理の結果が一致したことを示します。発車と停車の両方を通ったかは乗車記録の再生で確認します。
 
-単独実行を比較するときは、駅判定の実装と走行条件をそろえます。
-`latencies` と `energy[].measurements` でも `imuMode` を確認できます。
+乗車中に実装を切り替えた場合は `switched`（不一致・失敗があれば `failed`）とし、`byMode` にモード別の集計を示します。
+`latencies` と `energy[].measurements` でも `mode` を確認できます。
 CPU 時間とエネルギーは区間全体の値です。並行比較の値を単独実行の負荷に換算しません。
 
 #### 実乗車での Rust 版と TypeScript 版の比較

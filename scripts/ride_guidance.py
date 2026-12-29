@@ -94,7 +94,7 @@ def latency_groups(timings, windows):
         samples = sorted(v for v in values if v is not None)
         # Raw output latencies only. Per-window processing p95s cannot be combined.
         yield dict(sessionId=session, runId=run, windowIndex=window, kind=kind,
-                   trigger=trigger, mode=summary["mode"], imuMode=summary.get("imuMode"), samplesMs=values,
+                   trigger=trigger, mode=summary["mode"], samplesMs=values,
                    p95Ms=samples[(95 * len(samples) - 1) // 100] if samples else None)
 
 
@@ -145,7 +145,7 @@ def live_comparison(run, observations_complete, disputed_comparison):
     compare_events = [p for p in events if is_compare_event(p)]
     if not compare_events and not disputed_comparison:
         return None
-    changes = [p for p in compare_events if p["kind"] == "switch"]
+    changes = [p for p in compare_events if p["kind"] == "switch" and p.get("op") != "imu"]
     # The input that caused rollback is timed once in the new TS window.
     matches = sum(p["events"] for p in compare_events
                   if p["kind"] == "summary" and type(p.get("events")) is int and p["events"] >= 0)
@@ -190,14 +190,21 @@ def comparison_timings(run):
 def imu_summary(run, observed, disputed):
     events = [row["properties"] for row in run["events"]]
     windows = [p for p in events if p.get("kind") == "summary"]
-    measured = [p for p in windows if "imuMode" in p]
+    measured = [p for p in windows if "imuTrials" in p]
     if not measured and not disputed:
         return None
-    modes = {p["imuMode"] for p in measured}
-    mode = next(iter(modes)) if len(modes) == 1 else None
-    if (not run["complete"] or not observed or not mode or not valid_windows(events)
+    if (not run["complete"] or not observed or not valid_windows(events)
             or len(measured) != len(windows)):
         return dict(status="incomplete")
+    by_mode = {mode: imu_totals(mode, [p for p in measured if p["mode"] == mode])
+               for mode in dict.fromkeys(p["mode"] for p in measured)}
+    if len(by_mode) == 1:
+        return next(iter(by_mode.values()))
+    failed = any(summary["status"] == "failed" for summary in by_mode.values())
+    return dict(status="failed" if failed else "switched", byMode=by_mode)
+
+
+def imu_totals(mode, measured):
     trials = sum(p["imuTrials"] for p in measured)
     estimates = sum(p["imuEstimates"] for p in measured)
     decisions = sum(p["imuDecisions"] for p in measured)
@@ -235,7 +242,7 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
     }
     disputed_imu = {
         (row["sessionId"], row["properties"]["runId"])
-        for variants in conflicts for row in variants if "imuMode" in row["properties"]
+        for variants in conflicts for row in variants if "imuTrials" in row["properties"]
     }
     observations, observation_retries = unique(
         observations, False, conflicts, unkeyed, disputed_observations)
@@ -273,7 +280,7 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
             if p.get("energyValue") is not None:
                 group = (session, p.get("energyUnit"), p.get("energyScope"), p.get("energyMethod"))
                 energy[group].append(dict(runId=run, windowIndex=p["windowIndex"], mode=p["mode"],
-                                          imuMode=p.get("imuMode"), source=p["source"],
+                                          source=p["source"],
                                           value=p["energyValue"], durationMs=duration))
             if p.get("source") == "live":
                 windows[session, run, p.get("windowIndex")].append(row)
@@ -295,8 +302,6 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
         candidates = windows.get(key, []) if isinstance(key[1], str) and type(key[2]) is int else []
         summary = candidates[0]["properties"] if len(candidates) == 1 else {}
         row["mode"] = summary.get("mode")
-        if p.get("trigger") == "imu":
-            row["imuMode"] = summary.get("imuMode")
         if row["mode"]:
             timings[(*key, p["kind"], p.get("trigger"))].append(p.get("latencyMs"))
 
