@@ -42,10 +42,23 @@ export async function checkGuidance(url) {
       startedAtMs: t, durationMs: 1, inputSetId: null, events: 1, queries: 0, notices: 1,
       totalMs: 0.1, p95Ms: 0.1, processCpuMs: 0, jsCpuMs: null, energyValue: null,
       energyUnit: null, energyScope: null, energyMethod: null, final: true };
-    await put(summary);
+    const imu = { mode: "compare", imuTrials: 3, imuEstimates: 2, imuDecisions: 1,
+      imuTotalMs: 4, imuP95Ms: 2, imuDecisionP95Ms: 5, imuMatches: 5,
+      imuMismatches: 0, imuBridgeErrors: 0, imuMismatchField: null };
+    for (const patch of [
+      { mode: "rust" }, { imuMatches: 6 }, { imuDecisions: 4 }, { imuP95Ms: -1 },
+      { imuDecisions: 0 }, { imuTrials: undefined }, { imuBridgeErrors: 1.1 },
+      { imuMismatches: 1, imuMismatchField: "raw" }, { source: "replay", inputSetId: "a" },
+    ]) {
+      const input = { sessionId, platform, appVersion: "1(2)", channel: "canary",
+        eventName: "ride_guidance", timestamp: t + 1, properties: { ...summary, ...imu, ...patch } };
+      const result = await gql(send, { input });
+      assert.ok(result.errors?.some(e => e.message.includes("IMU")), JSON.stringify(result));
+    }
+    await put({ ...summary, ...imu });
     assert.deepEqual(await freezes(), [{ gapMs: 70000, aliveEventCount: 1 }]);
     const output = { kind: "notification", stationId: 2, sequence: 1, runId: "rail",
-      rideId: 1, visitOrder: 0, windowIndex: 1, trigger: "gps", latencyMs: 0 };
+      rideId: 1, visitOrder: 0, windowIndex: 1, trigger: "imu", latencyMs: 0 };
     await put(output, "ride_observation");
     await put({ kind: "display", sequence: 2 }, "ride_observation");
     for (const [index, reason] of ["manual", "bridge_error", "mismatch"].entries()) {
@@ -57,7 +70,7 @@ export async function checkGuidance(url) {
       await put({ ...summary, ...context, sequence: 3, windowIndex: 2, mode: "typescript" });
       await put({ ...context, kind: "switch", fromMode, toMode: "typescript",
         ...(reason === "mismatch" ? { mismatchField: "state.position.id" } : {}),
-        reason, sequence: 2, op: reason === "manual" ? null : "fix" });
+        reason, sequence: 2, op: reason === "manual" ? null : reason === "bridge_error" ? "imu" : "fix" });
       for (let i = 0; i < 2; ++i)
         await put({ ...summary, ...context, mode: fromMode, final: false,
           ...(fromMode === "compare" ? { rustTotalMs: 0.025, rustP95Ms: 0.025,
@@ -73,8 +86,16 @@ export async function checkGuidance(url) {
     assert.equal(report.retries.metrics, 3);
     assert.equal(report.runs.length, 4);
     assert.ok(report.runs.every(run => run.complete));
-    assert.deepEqual(report.observations.map(o => o.mode), ["rust", null, "rust", "rust", "compare"]);
+    assert.deepEqual(report.observations.map(o => o.mode), ["compare", null, "rust", "rust", "compare"]);
     assert.equal(report.runs.find(r => r.runId === "rail").events[0].processCpuPercent, 0);
+    const rail = report.runs.find(r => r.runId === "rail");
+    assert.equal(rail.imu.status, "matched");
+    assert.equal(rail.imu.matches, 5);
+    assert.equal(rail.imu.meanMs, 0.8);
+    assert.equal(rail.events[0].properties.imuDecisionP95Ms, 5);
+    assert.equal(report.observations[0].mode, "compare");
+    assert.equal(report.latencies[0].mode, "compare");
+    assert.equal(report.runs.find(r => r.runId === "bus-0").imu, null);
     const compared = report.runs.find(r => r.runId === "bus-2");
     assert.deepEqual(compared.comparison, {
       matches: 1, mismatches: 1, bridgeErrors: 0, matchRatePercent: 50, status: "failed",

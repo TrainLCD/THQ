@@ -669,6 +669,33 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 1 ミリ秒で上限に達するか GraphQL エラーがあれば `retrievalComplete=false` です。
 `errors` で対象の系列と範囲を確認してください。取得できた分だけで正常終了や出力の欠落を断定できません。
 
+#### IMU の発車・停車判定と距離推定
+
+[MobileApp #7789](https://github.com/TrainLCD/MobileApp/issues/7789) の計測には、上記の `guidance` を使います。
+実乗車の `summary` に限り、次の 10 項目を一組で受け付けます。旧版はすべて省略できます。
+駅の確定処理と IMU は同じ区間の `mode` を使います。IMU による自動切り戻しは `op=imu` で区別し、駅判定の不一致や失敗の件数から除きます。
+
+| 項目 | 読み方 |
+| --- | --- |
+| `imuTrials`、`imuEstimates` | 停車判定と距離推定を呼び出した回数です。同じモーションを両方に渡すと各 1 件です。 |
+| `imuDecisions` | 停車判定が観測を返した回数です。実際の停車回数や駅の確定回数とは区別します。 |
+| `imuTotalMs`、`imuP95Ms` | 両処理の呼び出し時間の合計と p95 です。0 件なら合計は 0、p95 は null です。並行比較では照合も含みます。 |
+| `imuDecisionP95Ms` | モーションを受け取ってから停車判定を終えるまでの p95 です。Rust 単独の通常案内では Rust への入力時、記録中・TypeScript 単独・並行比較では JS の受信時から測ります。画面表示や通知までの時間は含みません。判定がない場合や受信時刻が欠けた場合は null です。 |
+| `imuMatches` | 判定と推定で両実装の結果が一致した件数です。両方とも観測を返さなかった場合も含めます。 |
+| `imuMismatches`、`imuBridgeErrors`、`imuMismatchField` | 初期化や制御入力も含めた比較の不一致件数、呼び出し失敗件数、最初に異なった項目名です。差異がなければ項目名は null です。 |
+
+`runs[].imu` には再送を除いた件数と合計、1 件当たりの平均を示します。
+p95 は `runs[].events[].properties` で区間ごとに確認します。旧版や駅判定の再生のみの場合は `imu` が null です。
+
+- `incomplete` は欠番、競合、観測不足、取得失敗、旧版の混在などで計測全体を照合できない場合です。
+- `failed` は不一致や呼び出し失敗がある場合です。`no_samples` は入力なし、`single` は IMU 単独実行です。
+- `partial` は比較の中断などで一致を確認できない入力が残る場合や、距離推定または判定結果がない場合です。
+- `matched` は受信した範囲で両処理の結果が一致したことを示します。発車と停車の両方を通ったかは乗車記録の再生で確認します。
+
+乗車中に実装を切り替えた場合は `switched`（不一致・失敗があれば `failed`）とし、`byMode` にモード別の集計を示します。
+`latencies` と `energy[].measurements` でも `mode` を確認できます。
+CPU 時間とエネルギーは区間全体の値です。並行比較の値を単独実行の負荷に換算しません。
+
 #### 実乗車での Rust 版と TypeScript 版の比較
 
 `guidance "$SESSION_ID" --whole-session` の `runs[].comparison` で計測ごとの結果を確認します。

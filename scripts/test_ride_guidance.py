@@ -17,6 +17,49 @@ def output(seq, **extra):
 
 
 class GuidanceTests(unittest.TestCase):
+    def test_imu_uses_station_mode_and_skips_ambiguous_runs(self):
+        imu = dict(mode="compare", imuTrials=4, imuEstimates=2, imuDecisions=1,
+                   imuTotalMs=3, imuP95Ms=1, imuDecisionP95Ms=3, imuMatches=6,
+                   imuMismatches=0, imuBridgeErrors=0, imuMismatchField=None)
+        first = metric(final=False, **imu)
+        last = metric(2, windowIndex=2, **imu)
+        def summary(*rows):
+            return analyze(rows, [output(1)], whole=True)["runs"][0]["imu"]
+        self.assertIsNone(summary(metric()))
+        self.assertEqual(summary(last, first, dict(first, id="retry")), dict(
+            status="matched", mode="compare", trials=8, estimates=4, decisions=2,
+            totalMs=6, meanMs=0.5, matches=12, mismatches=0, bridgeErrors=0, mismatchField=None))
+        for rows in [[first], [last], [metric(final=False), last],
+                     [first, metric(final=False)], [first, last, metric(2, windowIndex=2)]]:
+            self.assertEqual(summary(*rows), dict(status="incomplete"))
+        for status, changes in [
+            ("single", dict(mode="typescript", imuMatches=0)),
+            ("partial", dict(imuMatches=5)),
+            ("failed", dict(imuMatches=5, imuMismatches=1, imuMismatchField="timeMs")),
+            ("failed", dict(imuMatches=0, imuBridgeErrors=1)),
+            ("no_samples", dict(imuMatches=0, imuTrials=0, imuEstimates=0, imuDecisions=0,
+                                imuTotalMs=0, imuP95Ms=None, imuDecisionP95Ms=None)),
+        ]:
+            self.assertEqual(summary(metric(**{**imu, **changes}))["status"], status)
+
+    def test_imu_switches_separate_measurements_and_failures_from_station_counts(self):
+        imu = dict(imuTrials=2, imuEstimates=1, imuDecisions=1,
+                   imuTotalMs=3, imuP95Ms=1, imuDecisionP95Ms=2, imuMatches=3,
+                   imuMismatches=0, imuBridgeErrors=0, imuMismatchField=None)
+        last = metric(3, mode="typescript", windowIndex=2, **dict(imu, imuMatches=0, imuTotalMs=6))
+        for reason in ("manual", "mismatch", "bridge_error"):
+            first = metric(final=False, mode="compare", **dict(
+                imu, imuMismatches=int(reason == "mismatch"), imuBridgeErrors=int(reason == "bridge_error"),
+                imuMismatchField="decision" if reason == "mismatch" else None))
+            change = metric(2, kind="switch", fromMode="compare", toMode="typescript", reason=reason,
+                            op=None if reason == "manual" else "imu")
+            run = analyze([last, first, change], [output(1)], whole=True)["runs"][0]
+            self.assertEqual(run["imu"]["status"], "switched" if reason == "manual" else "failed")
+            self.assertEqual(run["imu"]["byMode"]["typescript"]["meanMs"], 2)
+            self.assertEqual(run["imu"]["byMode"]["compare"]["meanMs"], 1)
+            self.assertEqual(run["comparison"]["mismatches"], 0)
+            self.assertEqual(run["comparison"]["bridgeErrors"], 0)
+
     def test_compare_sums_windows_including_queries_once(self):
         first = metric(mode="compare", events=6, queries=4, final=False, rideId=1)
         last = metric(2, windowIndex=2, mode="compare", events=3, rideId=1)
