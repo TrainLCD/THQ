@@ -107,6 +107,114 @@ fn mismatch_field(value: &V) -> bool {
     )
 }
 
+// IMU classification and distance integration precede the station engine.
+// Their publisher and sample counts are independent of mode and events.
+const IMU_FIELDS: [&str; 11] = [
+    "imuMode",
+    "imuTrials",
+    "imuEstimates",
+    "imuDecisions",
+    "imuTotalMs",
+    "imuP95Ms",
+    "imuDecisionP95Ms",
+    "imuMatches",
+    "imuMismatches",
+    "imuBridgeErrors",
+    "imuMismatchField",
+];
+
+fn validate_imu(Properties(p): &Properties) -> Check {
+    let invalid = "invalid IMU measurements";
+    if !IMU_FIELDS.iter().all(|key| p.contains_key(*key))
+        || p.get("kind").and_then(text) != Some("summary")
+        || p.get("source").and_then(text) != Some("live")
+        || !mode(&p["imuMode"])
+    {
+        return Err(invalid);
+    }
+    let integer = |key: &str| count(&p[key]).ok_or(invalid);
+    let trials = integer("imuTrials")?;
+    let samples = trials + integer("imuEstimates")?;
+    let decisions = integer("imuDecisions")?;
+    let matches = integer("imuMatches")?;
+    let mismatches = integer("imuMismatches")?;
+    let errors = integer("imuBridgeErrors")?;
+    let percentile = |key: &str, size| {
+        if size == 0 {
+            matches!(p[key], V::Null)
+        } else {
+            measurement(&p[key])
+        }
+    };
+    let V::Number(total) = &p["imuTotalMs"] else {
+        return Err(invalid);
+    };
+    if decisions > trials
+        || matches > samples
+        || !measurement(&p["imuTotalMs"])
+        || (samples == 0 && total.as_f64() != Some(0.0))
+        || !percentile("imuP95Ms", samples)
+        || (!matches!(p["imuDecisionP95Ms"], V::Null) && !percentile("imuDecisionP95Ms", decisions))
+        || matches!(&p["imuP95Ms"], V::Number(n) if n.as_f64() > total.as_f64())
+        || (text(&p["imuMode"]) != Some("compare")
+            && (matches != 0 || mismatches != 0 || errors != 0))
+    {
+        return Err(invalid);
+    }
+    // Never accept arbitrary native keys, coordinates, sensor values or error text.
+    match (&p["imuMismatchField"], mismatches) {
+        (V::Null, 0) => Ok(()),
+        (field, n)
+            if n > 0
+                && matches!(
+                    text(field),
+                    Some(
+                        "unknown"
+                            | "result"
+                            | "decision"
+                            | "timeMs"
+                            | "lastMotionTimeMs"
+                            | "restartLookbackMs"
+                            | "accelerationStartMs"
+                            | "vibrationStartMs"
+                            | "baseline"
+                            | "magnetic"
+                            | "guardedRestart"
+                            | "stopProbability"
+                            | "magneticSd"
+                            | "vetoEvidence"
+                            | "assistedPhase"
+                            | "pressureReleaseConfirmed"
+                            | "tunnelStop"
+                            | "recoveryStopCandidate"
+                            | "comparisonChanged"
+                            | "resumedUnassisted"
+                            | "pressureAssistEnabled"
+                            | "barometer"
+                            | "status"
+                            | "sampleSensorMs"
+                            | "pressureHpa"
+                            | "rangeHpa"
+                            | "brakeReleaseConfirmed"
+                            | "guardedMagneticVeto"
+                            | "phase"
+                            | "reason"
+                            | "distanceM"
+                            | "imuDistanceM"
+                            | "speedMps"
+                            | "imuSpeedMps"
+                            | "sigmaM"
+                            | "elapsedSeconds"
+                            | "arrivalCandidate"
+                    )
+                ) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid),
+    }
+}
+
 pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     if event == "ride_observation" {
         if let Some(Properties(p)) = properties {
@@ -135,7 +243,8 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
         return Ok(());
     }
 
-    let Properties(p) = properties.ok_or("missing ride guidance properties")?;
+    let properties = properties.ok_or("missing ride guidance properties")?;
+    let Properties(p) = properties;
     // Nullable fields are still required in v1. Reject unrecognized fields
     // (in particular raw input, coordinates and exception messages).
     let common = [
@@ -202,6 +311,12 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
         return Err("invalid ride guidance timing fields");
     }
     let extra = extra + if has_timings { timings.len() } else { 0 };
+    let extra = if IMU_FIELDS.iter().any(|key| p.contains_key(*key)) {
+        validate_imu(properties)?;
+        extra + IMU_FIELDS.len()
+    } else {
+        extra
+    };
     if p.len() != common.len() + fields.len() + extra
         || !common.iter().chain(fields).all(|k| p.contains_key(*k))
     {

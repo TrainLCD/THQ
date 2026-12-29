@@ -94,7 +94,7 @@ def latency_groups(timings, windows):
         samples = sorted(v for v in values if v is not None)
         # Raw output latencies only. Per-window processing p95s cannot be combined.
         yield dict(sessionId=session, runId=run, windowIndex=window, kind=kind,
-                   trigger=trigger, mode=summary["mode"], samplesMs=values,
+                   trigger=trigger, mode=summary["mode"], imuMode=summary.get("imuMode"), samplesMs=values,
                    p95Ms=samples[(95 * len(samples) - 1) // 100] if samples else None)
 
 
@@ -187,6 +187,43 @@ def comparison_timings(run):
                 typescriptMeanMs=typescript / events if events else None)
 
 
+def imu_summary(run, observed, disputed):
+    events = [row["properties"] for row in run["events"]]
+    windows = [p for p in events if p.get("kind") == "summary"]
+    measured = [p for p in windows if "imuMode" in p]
+    if not measured and not disputed:
+        return None
+    modes = {p["imuMode"] for p in measured}
+    mode = next(iter(modes)) if len(modes) == 1 else None
+    if (not run["complete"] or not observed or not mode or not valid_windows(events)
+            or len(measured) != len(windows)):
+        return dict(status="incomplete")
+    trials = sum(p["imuTrials"] for p in measured)
+    estimates = sum(p["imuEstimates"] for p in measured)
+    decisions = sum(p["imuDecisions"] for p in measured)
+    samples = trials + estimates
+    total = sum(p["imuTotalMs"] for p in measured)
+    matches = sum(p["imuMatches"] for p in measured)
+    mismatches = sum(p["imuMismatches"] for p in measured)
+    errors = sum(p["imuBridgeErrors"] for p in measured)
+    if mismatches or errors:
+        status = "failed"
+    elif not samples:
+        status = "no_samples"
+    elif mode != "compare":
+        status = "single"
+    elif matches < samples or not decisions or not estimates:
+        status = "partial"
+    else:
+        status = "matched"
+    # matched only describes observed inputs. It cannot prove a complete
+    # departure/stop sequence or substitute for a pair of single-engine runs.
+    return dict(mode=mode, status=status, trials=trials, estimates=estimates, decisions=decisions,
+                totalMs=total, meanMs=total / samples if samples else None, matches=matches,
+                mismatches=mismatches, bridgeErrors=errors,
+                mismatchField=next((p["imuMismatchField"] for p in measured if p["imuMismatchField"]), None))
+
+
 def analyze(metrics, observations, whole=False, retrieval_complete=True):
     conflicts, unkeyed = [], []
     disputed_metrics, disputed_observations = defaultdict(list), defaultdict(list)
@@ -195,6 +232,10 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
     disputed_comparisons = {
         (row["sessionId"], row["properties"]["runId"])
         for variants in conflicts for row in variants if is_compare_event(row["properties"])
+    }
+    disputed_imu = {
+        (row["sessionId"], row["properties"]["runId"])
+        for variants in conflicts for row in variants if "imuMode" in row["properties"]
     }
     observations, observation_retries = unique(
         observations, False, conflicts, unkeyed, disputed_observations)
@@ -232,7 +273,8 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
             if p.get("energyValue") is not None:
                 group = (session, p.get("energyUnit"), p.get("energyScope"), p.get("energyMethod"))
                 energy[group].append(dict(runId=run, windowIndex=p["windowIndex"], mode=p["mode"],
-                                          source=p["source"], value=p["energyValue"], durationMs=duration))
+                                          imuMode=p.get("imuMode"), source=p["source"],
+                                          value=p["energyValue"], durationMs=duration))
             if p.get("source") == "live":
                 windows[session, run, p.get("windowIndex")].append(row)
             elif (p.get("source") == "replay" and p.get("inputSetId") and
@@ -253,6 +295,8 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
         candidates = windows.get(key, []) if isinstance(key[1], str) and type(key[2]) is int else []
         summary = candidates[0]["properties"] if len(candidates) == 1 else {}
         row["mode"] = summary.get("mode")
+        if p.get("trigger") == "imu":
+            row["imuMode"] = summary.get("imuMode")
         if row["mode"]:
             timings[(*key, p["kind"], p.get("trigger"))].append(p.get("latencyMs"))
 
@@ -274,6 +318,7 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
         disputed = (session, run["runId"]) in disputed_comparisons
         run["comparison"] = live_comparison(run, observed, disputed)
         run["comparisonTimings"] = comparison_timings(run)
+        run["imu"] = imu_summary(run, observed, (session, run["runId"]) in disputed_imu)
 
     return dict(runs=runs, observations=observations, observationGaps=observation_gaps,
                 latencies=list(latency_groups(timings, windows)),
