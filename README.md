@@ -680,7 +680,7 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 | `imuTrials`、`imuEstimates` | 停車判定と距離推定を呼び出した回数です。同じモーションを両方に渡すと各 1 件です。 |
 | `imuDecisions` | 停車判定が観測を返した回数です。実際の停車回数や駅の確定回数とは区別します。 |
 | `imuTotalMs`、`imuP95Ms` | 両処理の呼び出し時間の合計と p95 です。0 件なら合計は 0、p95 は null です。並行比較では照合も含みます。 |
-| `imuDecisionP95Ms` | JS でモーションを受信してから判定が戻るまでの p95 です。判定がない場合や受信時刻が欠けた場合は null です。 |
+| `imuDecisionP95Ms` | モーションを受け取ってから停車判定を終えるまでの p95 です。Rust 単独の通常案内では Rust への入力時、記録中・TypeScript 単独・並行比較では JS の受信時から測ります。画面表示や通知までの時間は含みません。判定がない場合や受信時刻が欠けた場合は null です。 |
 | `imuMatches` | 判定と推定で両実装の結果が一致した件数です。両方とも観測を返さなかった場合も含めます。 |
 | `imuMismatches`、`imuBridgeErrors`、`imuMismatchField` | 初期化や制御入力も含めた比較の不一致件数、呼び出し失敗件数、最初に異なった項目名です。差異がなければ項目名は null です。 |
 
