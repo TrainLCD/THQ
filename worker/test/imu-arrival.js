@@ -61,6 +61,7 @@ export async function checkImuDecisions(gql) {
     ["moving", "holdReason:MOVING fixSpeedMps:3", "MOVING", 3],
     ["stopped", "holdReason:FRESH_LOCATION fixSpeedMps:0", "FRESH_LOCATION", 0],
     ["missing", "holdReason:FRESH_LOCATION", "FRESH_LOCATION", null],
+    ["ambiguous", "holdReason:AMBIGUOUS_STOP fixSpeedMps:0", "AMBIGUOUS_STOP", 0],
     ["legacy", "", null, null],
   ]) {
     const saved = await gql(write(id, "ARRIVAL_HELD", time, extra), "telemetry");
@@ -68,6 +69,14 @@ export async function checkImuDecisions(gql) {
     const row = (await rows(ride)).find((r) => r.eventId === id);
     assert.deepEqual([row.holdReason, row.fixSpeedMps], [reason, speed]);
   }
+  const distance = await gql(
+    write("ambiguous-distance", "DISTANCE_ARRIVAL_HELD", time, "holdReason:AMBIGUOUS_STOP"),
+    "events"
+  );
+  assert.equal(distance.data?.sendImuArrivalDecision?.holdReason, "AMBIGUOUS_STOP");
+  assert.deepEqual(await gql(write("ambiguous-distance", "ARRIVAL_APPLIED"), "events"), distance);
+  const held = (await rows(ride)).filter((row) => row.eventId === "ambiguous-distance");
+  assert.deepEqual(held, [distance.data.sendImuArrivalDecision]);
   const invalid = await gql(
     write("bad-speed", "ARRIVAL_HELD", time, "fixSpeedMps:-1"), "events"
   );

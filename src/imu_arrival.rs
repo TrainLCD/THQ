@@ -28,6 +28,7 @@ pub enum ImuArrivalHoldReason {
     RouteChanged,
     ManualCorrection,
     FreshLocation,
+    AmbiguousStop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Enum, Serialize, Deserialize)]
@@ -90,6 +91,7 @@ pub struct ImuArrivalInput {
     occurred_at: DateTime<Utc>,
     outcome: ImuArrivalOutcome,
     evidence: Option<ImuDecisionEvidence>,
+    #[serde(alias = "extended_hold_reason")]
     hold_reason: Option<ImuArrivalHoldReason>,
     fix_speed_mps: Option<f64>,
     origin_station_id: Option<i32>,
@@ -132,6 +134,21 @@ fn timestamp(t: DateTime<Utc>) -> String {
 }
 
 impl ImuArrivalInput {
+    fn payload(&self) -> anyhow::Result<String> {
+        if self.hold_reason != Some(ImuArrivalHoldReason::AmbiguousStop) {
+            return Ok(serde_json::to_string(self)?);
+        }
+        // An older reader rejects the entire history on an unknown enum value.
+        // Store this reason under an alias it ignores, leaving the event readable.
+        let mut payload = serde_json::to_value(self)?;
+        let reason = payload
+            .as_object_mut()
+            .and_then(|fields| fields.remove("hold_reason"))
+            .ok_or_else(|| anyhow::anyhow!("missing hold reason"))?;
+        payload["extended_hold_reason"] = reason;
+        Ok(serde_json::to_string(&payload)?)
+    }
+
     pub async fn store(self, storage: &Storage) -> anyhow::Result<ImuArrivalDecision> {
         for id in [&self.event_id, &self.stop_id, &self.session_id] {
             ensure!(!id.trim().is_empty(), "empty identifier");
@@ -191,7 +208,7 @@ impl ImuArrivalInput {
 
         let occurred = timestamp(self.occurred_at);
         let recorded = timestamp(Utc::now());
-        let payload = serde_json::to_string(&self)?;
+        let payload = self.payload()?;
         const INSERT: &str =
             "INSERT INTO imu_arrival_decisions(session_id,event_id,occurred_at,recorded_at,payload)
             VALUES ($1,$2,$3,$4,$5) ON CONFLICT(session_id,event_id) DO NOTHING";
@@ -273,6 +290,37 @@ pub async fn history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_stop_survives_a_round_trip_without_breaking_older_readers() {
+        #[derive(Deserialize)]
+        struct LegacyDecision {
+            outcome: ImuArrivalOutcome,
+            hold_reason: Option<String>,
+            fix_speed_mps: Option<f64>,
+        }
+        let mut input: ImuArrivalInput = serde_json::from_str(
+            r#"{"event_id":"a","session_id":"s","stop_id":"x","occurred_at":"2026-01-01T00:00:00Z","outcome":"ArrivalHeld","fix_speed_mps":0}"#,
+        )
+        .unwrap();
+        for (reason, previous) in [
+            (Some(ImuArrivalHoldReason::AmbiguousStop), None),
+            (
+                Some(ImuArrivalHoldReason::FreshLocation),
+                Some("FreshLocation"),
+            ),
+            (None, None),
+        ] {
+            input.hold_reason = reason;
+            let payload = input.payload().unwrap();
+            let legacy: LegacyDecision = serde_json::from_str(&payload).unwrap();
+            assert_eq!(legacy.outcome, ImuArrivalOutcome::ArrivalHeld);
+            assert_eq!(legacy.hold_reason.as_deref(), previous);
+            assert_eq!(legacy.fix_speed_mps, Some(0.0));
+            let saved: ImuArrivalInput = serde_json::from_str(&payload).unwrap();
+            assert_eq!(saved.hold_reason, reason);
+        }
+    }
 
     #[test]
     fn decodes_payload_saved_before_hold_diagnostics() {
