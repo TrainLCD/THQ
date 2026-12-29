@@ -271,7 +271,10 @@ test(
     const imuHistory = timeline.filter(
       (row) => row.stream === "imuArrivalDecisions"
     );
-    assert.equal(imuHistory.length, 16);
+    assert.equal(imuHistory.length, 18);
+    for (const id of ["ambiguous", "ambiguous-distance"]) {
+      assert.equal(imuHistory.find(row => row.eventId === id).holdReason, "AMBIGUOUS_STOP");
+    }
     assert.equal(imuHistory.find(row => row.eventId === "pressure-variable").evidence.barometer.pressureHpa, 1001.25);
     assert.equal(imuHistory.find(row => row.eventId === "pressure-stable").evidence.barometer.status, "STABLE");
     assert.equal(imuHistory.find(row => row.eventId === "no-pressure").evidence.barometer.pressureHpa, null);

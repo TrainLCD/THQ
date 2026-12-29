@@ -609,6 +609,13 @@ client in metres per second. Zero is a measured speed. An unavailable
 effective speed or a payload without the field returns null. Older events do not identify a guard.
 These fields do not describe the separate handling of regular GPS updates.
 
+`AMBIGUOUS_STOP` は、停車を検出しても案内中の次駅とその先の停車駅を区別できず、
+端末が到着を保留したことを示します。実際に駅を通過したかどうかは、この理由だけでは分かりません。
+`ARRIVAL_HELD` と `DISTANCE_ARRIVAL_HELD` のいずれにも付きます。
+旧版の記録で理由が `null` の場合は、駅や経過時間から理由を推定しません。
+送信側を更新する前に THQ を更新してください。DB の移行は不要です。
+旧版の THQ に戻した場合も新しい記録を読み取れます。この理由だけは `null` になります。
+
 Use `scripts/investigate-ride.py --from START --to END evidence SESSION --imu-arrivals`
 with an observer token to include these events in the ride timeline. The
 timeline timestamp for a decision is its device-side `occurredAt`.
