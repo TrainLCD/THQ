@@ -214,6 +214,52 @@ fn validate_imu(Properties(p): &Properties) -> Check {
     }
 }
 
+// GPS runs in Rust even when the station and IMU publisher is TypeScript.
+// Keep all nine fields optional as a group for older live summaries.
+const RECOVERY: [[&str; 3]; 3] = [
+    [
+        "gpsRecoverySuccesses",
+        "gpsRecoveryFailures",
+        "gpsRecoveryTotalMs",
+    ],
+    [
+        "guidanceRecoverySuccesses",
+        "guidanceRecoveryFailures",
+        "guidanceRecoveryTotalMs",
+    ],
+    [
+        "imuRecoverySuccesses",
+        "imuRecoveryFailures",
+        "imuRecoveryTotalMs",
+    ],
+];
+
+fn recovery_fields(Properties(p): &Properties) -> Result<usize, &'static str> {
+    if !RECOVERY.iter().flatten().any(|key| p.contains_key(*key)) {
+        return Ok(0);
+    }
+    let invalid = "invalid ride recovery measurements";
+    if p.get("kind").and_then(text) != Some("summary")
+        || p.get("source").and_then(text) != Some("live")
+    {
+        return Err(invalid);
+    }
+    for [success, failure, total] in RECOVERY {
+        let attempts = p.get(success).and_then(count).ok_or(invalid)?
+            + p.get(failure).and_then(count).ok_or(invalid)?;
+        let ms = p.get(total).ok_or(invalid)?;
+        if !measurement(ms)
+            || (attempts == 0 && !matches!(ms, V::Number(n) if n.as_f64() == Some(0.0)))
+            || (attempts > 0
+                && success != "gpsRecoverySuccesses"
+                && p.get("mode").and_then(text) != Some("rust"))
+        {
+            return Err(invalid);
+        }
+    }
+    Ok(RECOVERY.iter().flatten().count())
+}
+
 pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     if event == "ride_observation" {
         if let Some(Properties(p)) = properties {
@@ -317,6 +363,7 @@ pub fn validate(event: &str, properties: Option<&Properties>) -> Check {
     } else {
         extra
     };
+    let extra = extra + recovery_fields(properties)?;
     if p.len() != common.len() + fields.len() + extra
         || !common.iter().chain(fields).all(|k| p.contains_key(*k))
     {
@@ -489,6 +536,51 @@ mod tests {
         let mut missing = summary;
         missing.as_object_mut().unwrap().remove("osVersion");
         assert!(!valid(missing));
+    }
+
+    #[test]
+    fn recoveries_are_complete_live_only_and_distinct_from_legacy_zeros() {
+        let mut p = json!({
+            "version":1,"kind":"summary","rideId":1,"routeRevision":1,"visitOrder":0,
+            "transport":"rail","runId":"r","sequence":1,"windowIndex":1,"osVersion":null,
+            "source":"live","mode":"typescript","inputSetId":null,"startedAtMs":1,
+            "durationMs":10,"events":0,"queries":0,"notices":0,"totalMs":0,"p95Ms":null,
+            "processCpuMs":null,"jsCpuMs":null,"energyValue":null,"energyScope":null,
+            "energyUnit":null,"energyMethod":null,"final":true
+        });
+        let valid = |p| accepts("ride_guidance", p);
+        assert!(valid(p.clone()));
+        for key in RECOVERY.iter().flatten() {
+            p[*key] = json!(0);
+        }
+        assert!(valid(p.clone()));
+        p["gpsRecoveryFailures"] = json!(1);
+        p["gpsRecoveryTotalMs"] = json!(1.25);
+        assert!(valid(p.clone()));
+        p["imuRecoverySuccesses"] = json!(2);
+        assert!(!valid(p.clone()));
+        p["mode"] = json!("rust");
+        assert!(valid(p.clone()));
+        for key in RECOVERY.iter().flatten() {
+            let mut missing = p.clone();
+            missing.as_object_mut().unwrap().remove(*key);
+            missing["nativeError"] = json!("secret");
+            assert!(!valid(missing));
+            for bad in [json!(-1), json!("1"), Value::Null] {
+                let mut invalid = p.clone();
+                invalid[*key] = bad;
+                assert!(!valid(invalid));
+            }
+        }
+        p["guidanceRecoveryTotalMs"] = json!(3);
+        assert!(!valid(p.clone()));
+        p["guidanceRecoveryFailures"] = json!(0.5);
+        assert!(!valid(p.clone()));
+        p["guidanceRecoveryFailures"] = json!(1);
+        assert!(valid(p.clone()));
+        p["source"] = json!("replay");
+        p["inputSetId"] = json!("record");
+        assert!(!valid(p));
     }
 
     #[test]

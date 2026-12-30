@@ -231,6 +231,27 @@ def imu_totals(mode, measured):
                 mismatchField=next((p["imuMismatchField"] for p in measured if p["imuMismatchField"]), None))
 
 
+def recovery_totals(run, disputed):
+    events = [row["properties"] for row in run["events"]]
+    windows = [p for p in events if p.get("kind") == "summary" and p.get("source") == "live"]
+    if not disputed and not any("gpsRecoverySuccesses" in p for p in windows):
+        return None
+    # Agreement of observations is independent of bridge recovery. Only
+    # combine complete live summaries after deduplication and sequence checks.
+    if not run["complete"] or not valid_windows(events):
+        return dict(status="incomplete")
+    totals = {}
+    for engine in ("gps", "guidance", "imu"):
+        keys = [engine + "Recovery" + suffix for suffix in ("Successes", "Failures", "TotalMs")]
+        if any(key not in p for p in windows for key in keys):
+            return dict(status="incomplete")
+        successes, failures, total = (sum(p[key] for p in windows) for key in keys)
+        attempts = successes + failures
+        totals[engine] = dict(attempts=attempts, successes=successes, failures=failures,
+                              totalMs=total, meanMs=total / attempts if attempts else None)
+    return dict(status="complete", **totals)
+
+
 def analyze(metrics, observations, whole=False, retrieval_complete=True):
     conflicts, unkeyed = [], []
     disputed_metrics, disputed_observations = defaultdict(list), defaultdict(list)
@@ -239,6 +260,10 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
     disputed_comparisons = {
         (row["sessionId"], row["properties"]["runId"])
         for variants in conflicts for row in variants if is_compare_event(row["properties"])
+    }
+    disputed_recovery = {
+        (row["sessionId"], row["properties"]["runId"])
+        for variants in conflicts for row in variants if "gpsRecoverySuccesses" in row["properties"]
     }
     disputed_imu = {
         (row["sessionId"], row["properties"]["runId"])
@@ -323,6 +348,7 @@ def analyze(metrics, observations, whole=False, retrieval_complete=True):
         disputed = (session, run["runId"]) in disputed_comparisons
         run["comparison"] = live_comparison(run, observed, disputed)
         run["comparisonTimings"] = comparison_timings(run)
+        run["recovery"] = recovery_totals(run, (session, run["runId"]) in disputed_recovery)
         run["imu"] = imu_summary(run, observed, (session, run["runId"]) in disputed_imu)
 
     return dict(runs=runs, observations=observations, observationGaps=observation_gaps,

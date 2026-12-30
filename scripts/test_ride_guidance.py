@@ -17,6 +17,23 @@ def output(seq, **extra):
 
 
 class GuidanceTests(unittest.TestCase):
+    def test_recovery_skips_retries_and_never_converts_missing_windows_to_zero(self):
+        def report(*rows):
+            return analyze(rows, [], whole=True)["runs"][0]["recovery"]
+
+        fields = {engine + "Recovery" + field: 0 for engine in ("gps", "guidance", "imu")
+                  for field in ("Successes", "Failures", "TotalMs")}
+        first = metric(final=False, **{**fields, "imuRecoverySuccesses": 1, "imuRecoveryTotalMs": 2.5})
+        last = metric(2, windowIndex=2, **{**fields, "imuRecoveryFailures": 1, "imuRecoveryTotalMs": 5.5})
+        totals = report(last, first, first)
+        self.assertEqual(totals["imu"], dict(attempts=2, successes=1, failures=1, totalMs=8, meanMs=4))
+        self.assertIsNone(totals["gps"]["meanMs"])
+        self.assertEqual(totals["guidance"]["attempts"], 0)
+        self.assertIsNone(report(metric()))
+        for rows in [(first,), (last,), (first, metric()), (first, metric(2, windowIndex=2)),
+                     (first, last, metric(2, windowIndex=2, **fields))]:
+            self.assertEqual(report(*rows), dict(status="incomplete"))
+
     def test_imu_uses_station_mode_and_skips_ambiguous_runs(self):
         imu = dict(mode="compare", imuTrials=4, imuEstimates=2, imuDecisions=1,
                    imuTotalMs=3, imuP95Ms=1, imuDecisionP95Ms=3, imuMatches=6,
