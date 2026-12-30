@@ -669,6 +669,14 @@ python3 scripts/investigate-ride.py guidance "$SESSION_ID" --whole-session
 1 ミリ秒で上限に達するか GraphQL エラーがあれば `retrievalComplete=false` です。
 `errors` で対象の系列と範囲を確認してください。取得できた分だけで正常終了や出力の欠落を断定できません。
 
+#### Rust の復旧
+
+`guidance "$SESSION_ID" --whole-session` の `runs[].recovery` に、GPS 前処理（`gps`）、駅・停留所の判定と問い合わせ（`guidance`）、発着判定と距離推定（`imu`）の復旧結果が入ります。実乗車の集計に各接頭辞と `RecoverySuccesses`、`RecoveryFailures`、`RecoveryTotalMs` を組み合わせた 9 項目をまとめて指定します。GPS はどのモードでも Rust で処理します。
+
+- `attempts` は成功数と失敗数の和です。`totalMs` は復元処理の合計時間です。`meanMs` は 1 回当たりの時間で、0 件なら null です。センサーの再接続後に次の判定が届くまでの時間は含みません。
+- `status=complete` は集計に必要な区間がそろったことを示します。復元に失敗した回数は `failures` で確認します。切り戻しの有無は `switch` で別に確認します。
+- 再送分を除き、欠番・競合・最終集計の欠落や旧版の区間が混在する場合は `incomplete` とします。復旧の項目がない旧版や再生だけの記録は null です。
+
 #### IMU の発車・停車判定と距離推定
 
 [MobileApp #7789](https://github.com/TrainLCD/MobileApp/issues/7789) の計測には、上記の `guidance` を使います。

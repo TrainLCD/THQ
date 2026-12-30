@@ -55,7 +55,12 @@ export async function checkGuidance(url) {
       const result = await gql(send, { input });
       assert.ok(result.errors?.some(e => e.message.includes("IMU")), JSON.stringify(result));
     }
-    await put({ ...summary, ...imu });
+    const recovery = {
+      gpsRecoverySuccesses: 1, gpsRecoveryFailures: 0, gpsRecoveryTotalMs: 0.5,
+      guidanceRecoverySuccesses: 0, guidanceRecoveryFailures: 0, guidanceRecoveryTotalMs: 0,
+      imuRecoverySuccesses: 0, imuRecoveryFailures: 0, imuRecoveryTotalMs: 0,
+    };
+    await put({ ...summary, ...imu, ...recovery });
     assert.deepEqual(await freezes(), [{ gapMs: 70000, aliveEventCount: 1 }]);
     const output = { kind: "notification", stationId: 2, sequence: 1, runId: "rail",
       rideId: 1, visitOrder: 0, windowIndex: 1, trigger: "imu", latencyMs: 0 };
@@ -89,6 +94,8 @@ export async function checkGuidance(url) {
     assert.deepEqual(report.observations.map(o => o.mode), ["compare", null, "rust", "rust", "compare"]);
     assert.equal(report.runs.find(r => r.runId === "rail").events[0].processCpuPercent, 0);
     const rail = report.runs.find(r => r.runId === "rail");
+    assert.deepEqual(rail.recovery.gps, { attempts: 1, successes: 1, failures: 0, totalMs: 0.5, meanMs: 0.5 });
+    assert.equal(report.runs.find(r => r.runId === "bus-0").recovery, null);
     assert.equal(rail.imu.status, "matched");
     assert.equal(rail.imu.matches, 5);
     assert.equal(rail.imu.meanMs, 0.8);
